@@ -66,6 +66,14 @@ const INNER_PATCHES = [
     replace: "put(UK,creating?[...users(),next]:users().map(u=>u.id===next.id?next:u));sr119Hook('employeeSaved',safeUser(next),input.password||'',creating);"
   },
   {
+    // A manager approving a discount on a cashier's device: the employee's
+    // device no longer holds password hashes (server/scope119.mjs), so the
+    // server checks the password. Owner devices still check locally.
+    name: 'approval-password',
+    find: "username&&!verify(String(password||''),u.passwordHash)",
+    replace: "username&&!((r=>r===undefined?verify(String(password||''),u.passwordHash):r===true)(sr119Hook('verifyPassword',u.username,String(password||''))))"
+  },
+  {
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",
     replace: "put(UK,users().map(x=>x.id===id?next:x));sr119Hook('employeeSaved',safeUser(next),'',false);audit(archive?'ARCHIVE':'STATUS'"

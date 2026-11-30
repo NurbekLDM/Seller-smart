@@ -1,0 +1,83 @@
+# STATUS — 43 task holati
+
+Sana: 30.11.2026 · tekshirilgan commit: `41f17d7` · muhit: production (Contabo) + lokal test stack.
+
+Qoidalar (prompt §5): `DONE` faqat qabul mezoni + repodagi dalil bo'lsa.
+`REVIEW` = kod yozilgan va lokal stackda sinalgan, lekin dalil repoda saqlanmagan yoki
+production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'lsa — `NOT_RUN`.
+
+## A. Manbalar va tayyorgarlik
+
+| ID | Holat | Dalil / izoh | Ochiq band |
+|---|---|---|---|
+| 00 | DONE | `docs/implementation/{SCOPE,STATUS,BASELINE,RESUME}.md` | — |
+| 01 | DONE | Manba to'liq bizning repoda (eski IT kerak emas): Supabase migratsiyalar `supabase/`, deploy `deploy/`, chat backend o'zimizniki `server/chat119.mjs` (eski `/api/v1/chat` backend ishlatilmaydi) | Ilova B so'rovi yuborilmaydi — N/A |
+| 02 | TODO | — | `CODE_MAP.md` yo'q; ERP 119.3 HTML ichidagi nuqtalar (`registerProvider`, `installAuth`, `product_barcodes`, `chatDirectory84`) hash bilan qayd etilmagan |
+| 03 | REVIEW | Migratsiya paytida o'qib tekshirilgan: jadval sonlari (`counts.tsv`) hammasi `ok`, 35 profil/35 hisob, admins=1 | `SERVER_AUDIT.md` (RLS/grant eksporti) yozilmagan |
+| 04 | REVIEW | Qaror: Contabo self-hosted Supabase — `deploy/SERVER.md`, `deploy/docker-compose*`, `deploy/Caddyfile` | `ARCHITECTURE.md`/`SERVICE_CONTRACT.md` alohida yo'q |
+| 05 | REVIEW | `/root/sr-dump` dump + `restore.sh` bilan haqiqiy tiklash (soni mos) | Checksum manifest yo'q; **staging muhit yo'q** |
+
+## B. Saqlash logikasi
+
+| ID | Holat | Dalil / izoh | Ochiq band |
+|---|---|---|---|
+| 06 | REVIEW | `profiles.workspace_owner`, `service_grants`, `audit_events` (`2026-11-28-erp119-team.sql`) | Diet natijalari va Kartochka loyihalari uchun owner modeli yo'q (TASK-15/16) |
+| 07 | REVIEW | Asosiy ilova: `save_workspace_kv` + `write_ids` + wipe-guard (`2026-09-*.sql`); ERP 119.3: `erp119_put` revision + `epoch` | Contract test repoda faqat `scripts/test-merge.mjs`, `scripts/test-erp119.mjs` |
+| 08 | REVIEW | Server doirasi: `server/scope119.mjs` (ERP `employees70Core` qoidalari vm ichida), `server/kv119.mjs` (`/api/erp119/pull|put|verify`), `supabase/2026-11-30-erp119-scope.sql` (`erp119_kv` o'qish faqat egaga; `erp119_put_staff` faqat service_role). Testlar: `scripts/test-scope119.mjs` 20/20 PASS, `scripts/test-kv119.mjs` 13/13 PASS (soxta Supabase bilan), `scripts/test-erp119.mjs` PASS | Production'da NOT_RUN; SQL migratsiya haqiqiy Postgres'da NOT_RUN. Cheklov: tannarx xodim qurilmasida (kassa uchun kerak) → TASK-12; maydon tahrir huquqi faqat klientda; eski ERP `/erp.html` (`workspace_kv`) himoyalanmagan |
+| 09 | REVIEW | `erp119/sync.js` — ERP 119.3 `registerProvider` kontrakti (native Storage saqlangan) | Provider contract test repoda yo'q |
+| 10 | REVIEW | `erp119/sync.js` hydrate → boot; `erp119_head` realtime + reconcile | AT-01 avtomatik test yo'q |
+| 11 | REVIEW | Outbox per-tab (`workspace-store`), `epoch` almashsa eski navbat yozilmaydi | AT-04/06/07 NOT_RUN |
+| 12 | TODO | ERP kalit-qiymat blob sifatida saqlanadi; server atomik sotuv/qoldiq operatsiyasi yo'q | AT-02 (10→8) NOT_RUN, AT-12 NOT_RUN |
+| 13 | TODO | `product_barcodes` faqat `releases/smart-retail-v118` da topildi | ERP 119.3 da ishlatilishini audit qilish (TASK-02) |
+| 14 | TODO | Uzum Analitika asosiy ilovada `workspace_kv` orqali saqlanadi | Import dedup (AT-13) tekshirilmagan |
+| 15 | TODO | Diet Seller — bitta HTML, natijalar faqat brauzer `localStorage` da | Server saqlash yo'q |
+| 16 | TODO | Kartochka Studio — loyihalar `ui/app.js` `localStorage` da | Server saqlash yo'q |
+| 17 | REVIEW (faqat ERP) | ERP: `erp119_restore_begin/rows/verify/commit/status/abort`, arxiv `erp119_kv_archive` | 4 servis bo'yicha umumiy export/restore yo'q |
+| 18 | TODO | — | `STORAGE_ACCEPTANCE.md` |
+
+## C. Admin dashboard
+
+| ID | Holat | Dalil / izoh | Ochiq band |
+|---|---|---|---|
+| 19 | REVIEW | `public/login.html`, `auth-guard.js`, `middleware.js`; login regex bug tuzatildi (`b808c58`) | Refresh/logout real backendda yozma dalilsiz |
+| 20 | REVIEW | `api/admin/users.js` (service_role faqat serverda) | Qisman provisioning kompensatsiyasi (AT-16) NOT_RUN |
+| 21 | REVIEW | `service_grants` + `service_allowed()`; blok ≤ 60 s. Sana endi Asia/Tashkent kuni: boshlanish `D 00:00 +05:00`, tugash = keyingi kun 00:00 +05:00 (exclusive). Reproduce: eski kod New York brauzerida +10 soat, Kiritimati'da −9 soat adashardi. `node scripts/test-tashkent-dates.mjs` — 7/7 PASS (Tashkent, New York, Kiritimati, Moscow, UTC) | Production'da admin UI orqali NOT_RUN |
+| 22 | REVIEW | `public/admin.html` "Servislar" ustuni, Audit jurnali | Real admin bilan UI tekshirilmagan |
+| 23 | REVIEW | `public/app.html` + `/api/gate/*` (`server/services.mjs`) | — |
+| 24 | REVIEW | `audit_events` (service.open, admin/xodim amallari, restore) | Health/sync-lag diagnostika paneli yo'q |
+| 25 | TODO | — | `ADMIN_ACCEPTANCE.md` |
+
+## D. Chat va xodim huquqlari
+
+| ID | Holat | Dalil / izoh | Ochiq band |
+|---|---|---|---|
+| 26 | REVIEW | ERP xodimi saqlanganda Auth hisobi avtomatik (`api/staff.js`); bloklansa hisob faolsiz | Legacy ID mapping hujjati (`PERMISSION_MAP.md`) yo'q |
+| 27 | REVIEW (UI) | ERP 119.3 o'z matritsasi | Server tomoni TASK-08 ga bog'liq |
+| 28 | REVIEW | `server/chat119.mjs` — identity Supabase JWT dan, rol klientdan olinmaydi | — |
+| 29 | REVIEW | Xona/a'zolik ERP core qoidalari bilan serverda (`C.hasRoom`) | Alohida `chat_rooms/members` jadvallari yo'q (bitta state blob) |
+| 30 | REVIEW | ERP core idempotency (bir xil buyruq ID) | AT-03 avtomatik test yo'q |
+| 31 | REVIEW | `erp119_chat_files`, 10 MB, MIME allowlist, har yuklashda xona tekshiruvi | — |
+| 32 | REVIEW | Realtime `erp119_chat_head`; har HTTP so'rovda grant tekshiruvi | Faol socketni server yopishi alohida tekshirilmagan |
+| 33 | REVIEW | Brauzer chati bir marta serverga ko'chiriladi | Held/quarantine navbat (AT-23) NOT_RUN |
+| 34 | REVIEW | ERP menyusidagi Online chat/Xodimlar | AT-24 (HTML/script) NOT_RUN |
+| 35 | TODO | — | `CHAT_EMPLOYEE_ACCEPTANCE.md` |
+
+## E. Yakun
+
+| ID | Holat | Izoh |
+|---|---|---|
+| 36 | DONE (cloud → Contabo) | Haqiqiy migratsiya bajarildi: barcha jadval soni mos, 35/35 hisob, 159dokon kv 5 qator bir xil. `MIGRATION_REHEARSAL.md` yozilmagan |
+| 37 | TODO | E2E/regressiya, N_TARGET NOT_SET |
+| 38 | TODO | Kod review |
+| 39 | TODO | Izolyatsiyalangan restore mashqi (staging kerak) |
+| 40 | TODO | Rollback mashqi |
+| 41 | DEPLOYED (tekshiruv qisman) | `41f17d7` production'da; healthz 200, chat health OK, www→301. `RELEASE_MANIFEST.md` yo'q |
+| 42 | TODO | Yakuniy topshirish |
+
+## Eng muhim ochiq xavflar (ustuvorlik bo'yicha)
+
+1. **Eski ERP** (`/erp.html`, `workspace_kv`) — xodim hali butun workspace'ni o'qiydi (TASK-08 faqat ERP 119.3 ni yopdi).
+2. **Staging yo'q** — TASK-05/39/40 ni production'ga tegmasdan sinab bo'lmaydi.
+3. **TASK-15/16** — Diet va Kartochka ma'lumoti faqat brauzerda; qurilma almashsa yo'qoladi.
+4. **TASK-12** — ikki kassa bir vaqtda sotganda qoldiq hisobi server tomonidan kafolatlanmaydi.
+5. **TASK-08/21 deploy** — kod va migratsiya production'ga chiqarilmagan (NOT_RUN).

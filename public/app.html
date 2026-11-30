@@ -65,7 +65,13 @@
     var params = new URLSearchParams(location.search);
 
     function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-    function day(v) { return v ? new Date(v).toLocaleDateString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; }
+    // Asia/Tashkent day (UTC+5). An end date is stored as the next midnight
+    // (exclusive), so it is shown as the day before: "gacha" = through that day.
+    function day(v, isEnd) {
+      if (!v) return '';
+      var d = new Date(new Date(v).getTime() - (isEnd ? 1 : 0) + 5 * 3600 * 1000);
+      return String(d.getUTCDate()).padStart(2, '0') + '.' + String(d.getUTCMonth() + 1).padStart(2, '0') + '.' + d.getUTCFullYear();
+    }
 
     async function token() {
       var r = await client.auth.getSession();
@@ -93,7 +99,7 @@
       grid.innerHTML = list.map(function (s) {
         var meta = SERVICES[s.service];
         if (!meta) return '';
-        var term = s.expires_at ? 'Muddat: ' + day(s.expires_at) + ' gacha' : (s.allowed ? 'Muddatsiz' : '');
+        var term = s.expires_at ? 'Muddat: ' + day(s.expires_at, true) + ' gacha' : (s.allowed ? 'Muddatsiz' : '');
         if (s.status === 'not_started' && s.starts_at) term = 'Boshlanadi: ' + day(s.starts_at);
         return '<section class="card"><span class="tag ' + esc(s.status) + '">' + esc(STATUS[s.status] || s.status) + '</span>' +
           '<h2>' + esc(meta.name) + '</h2><p>' + esc(meta.text) + '</p>' +

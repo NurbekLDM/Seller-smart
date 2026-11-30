@@ -170,10 +170,26 @@
       function fmtDate(value) { return value ? new Date(value).toLocaleString() : '—'; }
       // Local calendar date (YYYY-MM-DD) of a stored timestamp — slicing the
       // ISO string would show the UTC date and drift the expiry by a day.
-      function localDateString(iso) {
-        var d = new Date(iso);
-        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      /* Dates are Asia/Tashkent days, whatever the admin's own computer is set
+         to (UTC+5, no daylight saving since 1992). A day "D" starts at
+         D 00:00 +05:00; an end date "D" means access until the END of D, stored
+         as the next midnight, exclusive — the server checks expires_at > now(). */
+      var TASHKENT_MS = 5 * 3600 * 1000;
+      function tashkentDay(iso, isEnd) {
+        var d = new Date(new Date(iso).getTime() - (isEnd ? 1 : 0) + TASHKENT_MS);
+        return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
       }
+      function showDay(iso, isEnd) { var p = tashkentDay(iso, isEnd).split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
+      function dayStartIso(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+        var t = Date.parse(value + 'T00:00:00+05:00');
+        return Number.isNaN(t) ? null : new Date(t).toISOString();
+      }
+      function dayEndIso(value) {
+        var start = dayStartIso(value);
+        return start ? new Date(Date.parse(start) + 86400000).toISOString() : null;
+      }
+      function localDateString(iso) { return tashkentDay(iso, true); }
 
       function generatePassword() {
         var alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -236,14 +252,14 @@
           return { cls: '', text: 'yo‘q' };
         }
         if (g.blocked) return { cls: 'bad', text: 'bloklangan' };
-        if (g.starts_at && new Date(g.starts_at).getTime() > now) return { cls: 'wait', text: new Date(g.starts_at).toLocaleDateString() + ' dan' };
+        if (g.starts_at && new Date(g.starts_at).getTime() > now) return { cls: 'wait', text: showDay(g.starts_at) + ' dan' };
         if (g.expires_at && new Date(g.expires_at).getTime() <= now) return { cls: 'bad', text: 'tugagan' };
-        return { cls: 'on', text: g.expires_at ? new Date(g.expires_at).toLocaleDateString() + ' gacha' : 'muddatsiz' };
+        return { cls: 'on', text: g.expires_at ? showDay(g.expires_at, true) + ' gacha' : 'muddatsiz' };
       }
 
-      function dateInput(iso) { return iso ? localDateString(iso) : ''; }
-      function endOfDay(value) { return value ? new Date(value + 'T23:59:59').toISOString() : null; }
-      function startOfDay(value) { return value ? new Date(value + 'T00:00:00').toISOString() : null; }
+      function dateInput(iso, isEnd) { return iso ? tashkentDay(iso, isEnd) : ''; }
+      function endOfDay(value) { return dayEndIso(value); }
+      function startOfDay(value) { return dayStartIso(value); }
 
       function openGrant(user, service) {
         var label = SERVICE_LABELS.filter(function (x) { return x.id === service.id; })[0].label;
@@ -252,7 +268,7 @@
         el('grantWho').textContent = user.email;
         el('grantState').value = g.blocked ? 'blocked' : 'open';
         el('grantStart').value = dateInput(g.starts_at);
-        el('grantEnd').value = dateInput(g.expires_at);
+        el('grantEnd').value = dateInput(g.expires_at, true);
         el('grantNote').value = g.note || '';
         el('grantError').textContent = '';
         el('grantDefault').textContent = (service.id === 'erp' || service.id === 'analytics')
@@ -284,7 +300,7 @@
         'admin.create': 'Hisob yaratildi', 'admin.update': 'Hisob o‘zgardi', 'admin.password': 'Parol almashtirildi',
         'admin.delete': 'Hisob o‘chirildi', 'admin.set-admin': 'Admin huquqi', 'admin.grant': 'Servis ruxsati',
         'staff.create': 'Xodim qo‘shildi', 'staff.update': 'Xodim o‘zgardi', 'staff.delete': 'Xodim o‘chirildi',
-        'erp.restore': 'ERP zaxiradan tiklandi', 'service.open': 'Servisga kirdi'
+        'erp.restore': 'ERP zaxiradan tiklandi', 'erp.scope-refused': 'Xodim yozuvi rad etildi', 'service.open': 'Servisga kirdi'
       };
       function emailOf(id) {
         var u = allUsers.filter(function (x) { return x.id === id; })[0];
@@ -430,7 +446,7 @@
           var isMe = me && user.id === me.id;
           var expired = user.expires_at && new Date(user.expires_at).getTime() <= Date.now();
           var expiryLabel = user.expires_at
-            ? (expired ? '<span class="badge off">Tugagan</span> ' : '') + new Date(user.expires_at).toLocaleDateString()
+            ? (expired ? '<span class="badge off">Tugagan</span> ' : '') + showDay(user.expires_at, true)
             : '∞';
           var staff = staffByOwner[user.id] || [];
           tr.innerHTML =
@@ -540,9 +556,8 @@
               if (value) {
                 if (/^\d+$/.test(value)) expiresAt = new Date(Date.now() + Number(value) * 86400000).toISOString();
                 else {
-                  var parsed = new Date(value + 'T23:59:59');
-                  if (Number.isNaN(parsed.getTime())) { window.alert('Sana tushunarsiz. Masalan: 30 yoki 2027-01-15'); return; }
-                  expiresAt = parsed.toISOString();
+                  expiresAt = dayEndIso(value);
+                  if (!expiresAt) { window.alert('Sana tushunarsiz. Masalan: 30 yoki 2027-01-15'); return; }
                 }
               }
               run(expiryButton, { action: 'update', id: user.id, expires_at: expiresAt });
@@ -640,7 +655,7 @@
         if (preset === 'custom') {
           var date = el('newExpiryDate').value;
           if (!date) return undefined; // custom chosen but no date picked
-          return new Date(date + 'T23:59:59').toISOString();
+          return dayEndIso(date) || undefined;
         }
         return new Date(Date.now() + Number(preset) * 86400000).toISOString();
       }

@@ -64,6 +64,7 @@ const API_ROUTES = new Map([
 const GATED_PATHS = new Set(middlewareConfig.matcher);
 const { createErp119 } = await import(pathToFileURL(join(ROOT, 'server/erp119.mjs')).href);
 const { createChat119 } = await import(pathToFileURL(join(ROOT, 'server/chat119.mjs')).href);
+const { createKv119 } = await import(pathToFileURL(join(ROOT, 'server/kv119.mjs')).href);
 const { createServices } = await import(pathToFileURL(join(ROOT, 'server/services.mjs')).href);
 const { recordAudit } = await import(pathToFileURL(join(ROOT, 'api/_audit.js')).href);
 
@@ -290,6 +291,9 @@ const erp119 = createErp119({
 // The ERP 119.3 online chat server (server/chat119.mjs), on the ERP host.
 const chat119 = erp119 ? createChat119({ env: process.env, vendorHtmlPath: erp119.htmlPath }) : null;
 
+// ERP 119.3 storage for employee accounts: only their scope (server/kv119.mjs).
+const kv119 = erp119 ? createKv119({ env: process.env, vendorHtmlPath: erp119.htmlPath, audit: (event) => recordAudit(event) }) : null;
+
 // Account-based access to Kartochka Studio and Diet Seller (server/services.mjs).
 const services = createServices({ env: process.env, root: ROOT, audit: (event) => recordAudit(event) });
 
@@ -325,6 +329,7 @@ const server = createServer(async (req, res) => {
       if (pathname === '/api/staff' || pathname === '/api/staff/') {
         return await serveApi(req, res, API_ROUTES.get('/api/staff'), url, { 'x-content-type-options': 'nosniff' });
       }
+      if (kv119 && kv119.matches(pathname)) return await kv119.handle(req, res, url, pathname);
       if (chat119 && chat119.matches(pathname)) return await chat119.handle(req, res, url, pathname);
       return await erp119.handle(req, res, url, pathname);
     }
@@ -373,6 +378,7 @@ server.listen(PORT, () => {
     serviceKey: Boolean(env('SUPABASE_SERVICE_ROLE_KEY')),
     erp119Host: erp119 ? erp119.host : null,
     chat119: Boolean(chat119),
+    kv119: Boolean(kv119),
     serviceGate: services ? services.domain : null
   }));
 });

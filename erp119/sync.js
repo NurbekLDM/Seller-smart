@@ -121,7 +121,8 @@
     ready,
     get status() { return statusInfo(); },
     erpUserId: () => erpUserId,
-    employeeSaved: (employee, password, creating) => { employeeSaved(employee, password, creating).catch((e) => toast(String(e.message || e), true)); }
+    employeeSaved: (employee, password, creating) => { employeeSaved(employee, password, creating).catch((e) => toast(String(e.message || e), true)); },
+    verifyPassword: (username, password) => verifyPassword(username, password)
   };
 
   function say(text) {
@@ -161,6 +162,11 @@
   const wsId = () => (epoch ? ws + ':r' + epoch : ws);
   const known = new Map();   // server key -> { rev, value } as last agreed with the server
   const pending = new Set(); // server keys changed here and not yet accepted
+  // Staff: keys the server keeps from this account (server/scope119.mjs).
+  // Never sent; the IndexedDB databases stay on an employee's device.
+  const withheld = new Set();
+  const staffSkips = (key) => !wsOwner && (withheld.has(key) || key.startsWith('idb:'));
+  let lastToken = '';
   const remoteNewer = new Set();
   let owner = false;         // this tab holds the ERP's single-writer lock
   let mode = 'starting';     // starting | synced | pending | offline | error | auth
@@ -275,7 +281,20 @@
 
   /* -------------------------------------------------------- server I/O -- */
 
+  /* An employee gets the workspace from the app server, cut to what the
+     ERP's rules give them (server/kv119.mjs); erp119_kv itself is the
+     owner's only. */
   async function fetchAll() {
+    if (!wsOwner) {
+      const { rows } = await api('/api/erp119/pull');
+      withheld.clear();
+      const shown = [];
+      for (const r of rows || []) {
+        if (r.withheld) withheld.add(r.key);
+        else shown.push(r);
+      }
+      return shown;
+    }
     const rows = [];
     for (let from = 0; ; from += 200) {
       const { data, error } = await client.from('erp119_kv').select('key,value,revision').order('key').range(from, from + 199);
@@ -362,6 +381,7 @@
       let bytes = 0;
       const sigs = new Map();
       for (const key of [...pending]) {
+        if (staffSkips(key)) { pending.delete(key); continue; }
         const { value, sig } = await localValue(key);
         const k = known.get(key);
         if (k && k.sig !== undefined && k.sig === sig) { pending.delete(key); continue; }
@@ -374,7 +394,9 @@
       saveState();
       if (!entries.length) return;
       const sent = new Map(entries.map((e) => [e.key, e]));
-      const results = await rpc('erp119_put', { p_entries: entries, p_device: DEVICE, p_epoch: epoch });
+      const results = wsOwner
+        ? await rpc('erp119_put', { p_entries: entries, p_device: DEVICE, p_epoch: epoch })
+        : await api('/api/erp119/put', { method: 'POST', body: JSON.stringify({ entries, device: DEVICE, epoch }) });
       for (const r of results || []) {
         const e = sent.get(r.key);
         if (!e) continue;
@@ -388,7 +410,7 @@
         } else if (r.status === 'forbidden') {
           pending.delete(r.key);
           known.set(r.key, { rev: known.get(r.key)?.rev ?? null, value: e.value, sig: sigs.get(r.key) });
-          lastError = 'Bu hisobga ' + r.key + ' ni o‘zgartirish ruxsat etilmagan.';
+          lastError = r.error || ('Bu hisobga ' + r.key + ' ni o‘zgartirish ruxsat etilmagan.');
         }
       }
       saveState();
@@ -422,7 +444,7 @@
       let key = null;
       if (k.startsWith('idb:')) { key = serverKeyForIdb(k.slice(4)); delay = Math.max(delay, IDB_DEBOUNCE_MS); }
       else if (T.keyAllowed(k)) key = k;
-      if (key) pending.add(key);
+      if (key && !staffSkips(key)) pending.add(key);
     }
     if (pending.size) { saveState(); updateMode(); schedule(delay); }
   }
@@ -433,7 +455,7 @@
     client.channel('erp119-' + ws)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'erp119_head', filter: 'workspace_id=eq.' + ws }, (payload) => {
         const row = payload.new && payload.new.key ? payload.new : null;
-        if (!row || row.device === DEVICE) return;
+        if (!row || row.device === DEVICE || staffSkips(row.key)) return;
         const k = known.get(row.key);
         if (k && k.rev != null && Number(k.rev) >= Number(row.revision)) return;
         remoteNewer.add(row.key);
@@ -547,7 +569,27 @@
     const { data } = await client.auth.getSession();
     const token = data?.session?.access_token;
     if (!token) throw Object.assign(new Error('Sessiya tugagan, qayta kiring.'), { status: 401 });
+    lastToken = token;
     return token;
+  }
+
+  /* The ERP checks a manager's password when they approve a discount on a
+     cashier's device, synchronously. An employee's device no longer holds
+     password hashes, so the server checks it (a short synchronous request).
+     undefined: the owner's device checks locally as before. */
+  function verifyPassword(username, password) {
+    if (wsOwner) return undefined;
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/erp119/verify', false);
+      xhr.setRequestHeader('content-type', 'application/json');
+      xhr.setRequestHeader('authorization', 'Bearer ' + lastToken);
+      xhr.send(JSON.stringify({ username: String(username || ''), password: String(password || '') }));
+      if (xhr.status !== 200) return false;
+      return JSON.parse(xhr.responseText).ok === true;
+    } catch (_) {
+      return false;
+    }
   }
 
   async function api(path, init = {}) {
@@ -773,10 +815,11 @@
     const { data: { session } } = await client.auth.getSession();
     if (!session) return toLogin('required');
     setCookie(session);
+    lastToken = session.access_token;
     userId = session.user.id;
     email = session.user.email || '';
     client.auth.onAuthStateChange((event, s) => {
-      if (s) setCookie(s);
+      if (s) { setCookie(s); lastToken = s.access_token; }
       if (event === 'SIGNED_OUT') { mode = 'auth'; render(); }
     });
 
@@ -856,6 +899,9 @@
     const rows = await fetchAll();
     const who = resolveIdentity(rows.find((r) => r.key === USERS_KEY)?.value);
     if (who) { fail(who); return; }
+    // An employee's device may still hold a full copy from before the
+    // server cut it to their scope: drop what they no longer get.
+    if (!wsOwner) for (const k of withheld) { try { rawRemove.call(store, k); } catch (_) { /* ignore */ } }
     const bound = lsGet(BOUND_KEY);
     const snapshot = await buildSnapshot(rows, { localFallback: bound === wsId() });
 
@@ -876,6 +922,7 @@
     // and queue a database the server does not have yet.
     for (const id of Object.values(IDB_SYNC)) {
       const key = 'idb:' + id;
+      if (staffSkips(key)) continue;
       const { sig } = await localValue(key);
       const k = known.get(key);
       if (k) known.set(key, { rev: k.rev, value: undefined, sig });

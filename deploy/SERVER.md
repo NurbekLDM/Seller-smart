@@ -169,3 +169,34 @@ eski (yuborilmagan) o'zgarishlar serverga yozilmaydi — sahifa yangilashni so'r
 **Cheklov:** ERP ichidagi qator/maydon darajasidagi ruxsatlar (qaysi ombor, qaysi
 ustun) brauzerda ERP o'zi tomonidan qo'llanadi. Server faqat yuqoridagi kalit darajasidagi
 qoidalarni majburlaydi: texnik bilimli xodim REST orqali workspace ma'lumotini o'qiy oladi.
+
+## Xodim ma'lumot doirasi serverda (TASK-08, 2026-11-30)
+
+Endi xodim qurilmasi workspace'ni to'g'ridan-to'g'ri o'qimaydi: `erp119_kv` ni faqat
+egasi o'qiydi, xodim esa `/api/erp119/pull|put|verify` orqali ishlaydi
+(`server/kv119.mjs`). Server ERP ning o'z qoidalarini (`employees70Core`:
+`projection`, `rowScope`, `accountingScope80`) ishlatadi (`server/scope119.mjs`):
+
+- xodim faqat o'z ombori/do'koni/sotuvlari qatorlarini oladi;
+- parol hash'lari, Uzum hisobotlari, AI markazi, analitika va boshqa yopiq kalitlar
+  berilmaydi;
+- yozishda yashirin qatorlar serverda saqlanib qoladi; doiradan tashqari qatorni
+  o'zgartirish/qo'shish rad etiladi va audit'ga `erp.scope-refused` yoziladi;
+- chegirmani tasdiqlovchi menejer paroli serverda tekshiriladi (daqiqasiga 10 urinish).
+
+Bir marta yoqish (tartib muhim: avval kod, keyin migratsiya):
+
+```sh
+cd /opt/smartseller/app && git pull
+sh /opt/smartseller/supabase/run.sh start        # app konteyneri yangi kod bilan
+docker exec -i supabase-db psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1   < supabase/2026-11-30-erp119-scope.sql
+```
+
+Tekshirish: xodim bilan `erp.<domen>` ga kiring — ERP ochiladi, faqat o'z ombori
+ko'rinadi. Eski sahifa ochiq qolgan xodim qurilmasi sahifani qayta yuklaguncha
+yozolmaydi (`erp119-staff` xatosi) — bu kutilgan.
+
+Cheklovlar: tannarx (cost) xodim qurilmasida qoladi — kassa uni chekda va "tannarxdan
+past" tekshiruvida ishlatadi; uni yashirish sotuvni serverga ko'chirishni talab qiladi
+(TASK-12). Xodimning analitika/Uzum IDB bazalari endi faqat o'sha qurilmada. Eski ERP
+(`/erp.html`, `workspace_kv`) bu himoyaga kirmaydi.
