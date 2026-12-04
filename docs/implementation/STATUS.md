@@ -51,7 +51,7 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 
 | ID | Holat | Dalil / izoh | Ochiq band |
 |---|---|---|---|
-| 26 | REVIEW | ERP xodimi saqlanganda Auth hisobi avtomatik (`api/staff.js`); bloklansa hisob faolsiz | Legacy ID mapping hujjati (`PERMISSION_MAP.md`) yo'q |
+| 26 | REVIEW | ERP xodimi saqlanganda Auth hisobi avtomatik (`api/staff.js`); bloklansa hisob faolsiz | Legacy ID mapping hujjati (`PERMISSION_MAP.md`) yo'q; eski ERP xodimlari (faqat `profiles.erp_modules`) 119.3 ro'yxatiga avtomatik ko'chmaydi — egasi ERP → Xodimlar da shu login bilan qo'shadi; egasiga ogohlantirish (`erp119/sync.js` `staffNotInErp`), diagnostika `scripts/diag-erp119-staff.sql` |
 | 27 | REVIEW (UI) | ERP 119.3 o'z matritsasi | Server tomoni TASK-08 ga bog'liq |
 | 28 | REVIEW | `server/chat119.mjs` — identity Supabase JWT dan, rol klientdan olinmaydi | — |
 | 29 | REVIEW | Xona/a'zolik ERP core qoidalari bilan serverda (`C.hasRoom`) | Alohida `chat_rooms/members` jadvallari yo'q (bitta state blob) |

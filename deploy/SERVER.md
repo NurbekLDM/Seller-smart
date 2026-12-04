@@ -188,7 +188,7 @@ Bir marta yoqish (tartib muhim: avval kod, keyin migratsiya):
 
 ```sh
 cd /opt/smartseller/app && git pull
-sh /opt/smartseller/supabase/run.sh start        # app konteyneri yangi kod bilan
+sh /opt/smartseller/supabase/run.sh restart app  # kod volume orqali ulanadi: start emas, restart kerak
 docker exec -i supabase-db psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1   < supabase/2026-11-30-erp119-scope.sql
 ```
 
@@ -200,3 +200,25 @@ Cheklovlar: tannarx (cost) xodim qurilmasida qoladi — kassa uni chekda va "tan
 past" tekshiruvida ishlatadi; uni yashirish sotuvni serverga ko'chirishni talab qiladi
 (TASK-12). Xodimning analitika/Uzum IDB bazalari endi faqat o'sha qurilmada. Eski ERP
 (`/erp.html`, `workspace_kv`) bu himoyaga kirmaydi.
+
+### Xodim ERP 119.3 ga kira olmasa ("ro'yxatida ... loginli faol xodim yo'q")
+
+Eski ERP (`/erp.html`) uchun yaratilgan xodim hisoblari faqat Supabase'da
+(`profiles.erp_modules`) turadi; ERP 119.3 esa xodimni o'zining xodimlar ro'yxatidan
+(`srerp_auth_users_v6`) shu login bilan izlaydi. Bunday hisoblar ko'chirilmagan —
+ma'lumot yo'qolgan emas. Qaysilar ekanini ko'rish (faqat o'qiydi, parol/hash chiqarmaydi):
+
+```sh
+docker exec -i supabase-db psql -X -U supabase_admin -d postgres < scripts/diag-erp119-staff.sql
+```
+
+`in_erp119_list = f` bo'lgan har bir login uchun egasi ERP 119.3 → Xodimlar oynasida
+**xuddi shu login** bilan xodim qo'shadi va rol/ombor/do'konni tanlaydi. Mavjud
+SellerSmart hisobi qayta ishlatiladi (yangisi ochilmaydi); parol kiritilsa, hisob paroli
+ham shunga o'zgaradi. Egasi ERP ni ochganda bunday loginlar sariq ogohlantirishda
+ko'rsatiladi. Avtomatik yaratilmaydi: eski `erp_modules` 119.3 ruxsatlariga bir xil
+mos kelmaydi, ruxsatni egasi tanlashi kerak.
+
+`sr-auth: token refused ... status: 403` — brauzerda eskirgan yoki eski Supabase
+loyihasidan qolgan sessiya. Server cookie'ni o'chirib, kirish sahifasiga yuboradi; qayta
+kirish yetarli.

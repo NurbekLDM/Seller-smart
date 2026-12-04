@@ -606,6 +606,38 @@
   /* The owner saved an employee in the ERP: their SellerSmart login (used
      on any other device) follows. A new employee with a password gets an
      account; a blocked or archived one is blocked; a new password is set. */
+  /* Staff accounts made for the old ERP (/erp.html) live only in Supabase
+     (profiles.erp_modules); ERP 119.3 opens a staff account as the ERP
+     employee with the same login, so until the owner adds that employee in
+     ERP → Xodimlar the account cannot open 119.3. Tell the owner which
+     logins these are. Nothing is created automatically: the owner chooses
+     each employee's role, warehouses and stores there. */
+  async function staffNotInErp(usersText) {
+    let list = [];
+    try { list = JSON.parse(usersText || '[]') || []; } catch (_) { list = []; }
+    const have = new Set((Array.isArray(list) ? list : [])
+      .filter((u) => u && u.active !== false && !u.archived).map((u) => norm(u.username)));
+    const { staff } = await api('/api/staff');
+    const missing = (staff || []).filter((s) => s && s.active !== false && s.login && !have.has(norm(s.login))).map((s) => s.login);
+    if (!missing.length || !doc.body) return;
+    const box = doc.createElement('div');
+    box.setAttribute('role', 'alert');
+    box.style.cssText = 'position:fixed;right:10px;bottom:48px;z-index:2147483601;max-width:min(440px,calc(100vw - 20px));padding:12px 14px 12px 14px;border-radius:10px;font:13px/1.45 system-ui;color:#1f2937;background:#fef3c7;border:1px solid #f59e0b;box-shadow:0 6px 24px #0005';
+    const close = doc.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Yopish');
+    close.style.cssText = 'float:right;margin:-6px -6px 0 8px;border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:#92400e';
+    close.onclick = () => box.remove();
+    const text = doc.createElement('div');
+    text.textContent = missing.length + ' ta xodim hisobi ERP 119.3 xodimlar ro‘yxatida yo‘q, shuning uchun ular ERP ga kira olmaydi: ' + missing.join(', ') +
+      '. ERP → Xodimlar oynasida shu loginlar bilan xodim qo‘shing va rol/omborini tanlang (parolni ham shu yerda bering — SellerSmart hisobi shu parolga o‘tadi).\n' +
+      'Сотрудники без карточки в ERP 119.3 не могут войти: ' + missing.join(', ') + '. Добавьте их в ERP → Сотрудники с тем же логином.';
+    text.style.whiteSpace = 'pre-line';
+    box.append(close, text);
+    doc.body.append(box);
+  }
+
   async function employeeSaved(employee, password, creating) {
     if (!wsOwner || !employee || employee.id === 'AUTH-ROOT-ADMIN') return;
     const login = norm(employee.username);
@@ -939,6 +971,7 @@
     render();
     if (pending.size) schedule(IDB_DEBOUNCE_MS);
     importLocalChat().catch((e) => toast('Lokal chatni serverga ko‘chirib bo‘lmadi: ' + (e.message || e), true));
+    if (wsOwner) staffNotInErp(rows.find((r) => r.key === USERS_KEY)?.value).catch(() => { /* a notice only */ });
   }
 
   start().catch((error) => fail(String(error?.message || error)));
