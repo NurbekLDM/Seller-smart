@@ -450,7 +450,7 @@
     var cap = new Promise(function (resolve) { window.setTimeout(resolve, LOGOUT_FLUSH_MS); });
     Promise.race([pendingFlush, cap]).then(function () {
       // Revoke server-side while the session is still readable, then purge.
-      try { client.auth.signOut(); } catch (_) { /* fire and forget */ }
+      try { client.auth.signOut({ scope: 'local' }); } catch (_) { /* fire and forget */ }
       /* Stop the engine before anything below erases local data. Every
          localStorage write now feeds the engine, so the wipe itself would
          otherwise be announced as a change and re-arm the unsent-work
@@ -1119,7 +1119,7 @@
         if (!profile || !profile.active || expired) {
           signingOut = true;
           syncActive = false;
-          try { client.auth.signOut(); } catch (_) { /* ignore */ }
+          try { client.auth.signOut({ scope: 'local' }); } catch (_) { /* ignore */ }
           wipeLocalWorkspace();
           purgeSupabaseStorage();
           setAuthCookie('', 0);
@@ -1153,7 +1153,7 @@
             window.location.replace('/');
             return new Promise(function () {});
           }
-          try { client.auth.signOut(); } catch (_) { /* ignore */ }
+          try { client.auth.signOut({ scope: 'local' }); } catch (_) { /* ignore */ }
           wipeLocalWorkspace();
           purgeSupabaseStorage();
           setAuthCookie('', 0);

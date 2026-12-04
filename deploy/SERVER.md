@@ -239,3 +239,17 @@ kirish yetarli.
 
 Yangilash: `git pull` va `sh /opt/smartseller/supabase/run.sh restart app` (sahifa
 patch'lari server kodida). Bazaga migratsiya kerak emas.
+
+## Refresh xatosi va ikki sayt sessiyasi (2026-12-04)
+
+- **"ERP ochilmadi … Avval eski yuborish navbatini ZIP zaxiraga saqlab…"** (login → refresh):
+  ERP 119.3 analitika navbatini (`analytics91` `workspaces[].outbox`) "yuborilmagan amal"
+  deb hisoblab ochilishni to'xtatardi. Bu navbatni faqat vendor analitika serveri
+  bo'shatadi, SellerSmart'da u yo'q — navbat hech qachon bo'shamasdi. Tekshiruv olib
+  tashlandi (patch `analytics-outbox-hydrate`, loader va ERP ichida). Eski
+  `sr-kv-outbox*` va chat navbati tekshiruvi joyida qoldi.
+- **sellersmart.uz va erp.sellersmart.uz bitta brauzerda**: bir saytdan chiqish
+  (`signOut()`) foydalanuvchining barcha sessiyalarini bekor qilardi, ikkinchi sayt ham
+  yopilardi. Endi `signOut({ scope: 'local' })` — faqat shu brauzer/sayt.
+
+Yangilash: `git pull` va `sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.

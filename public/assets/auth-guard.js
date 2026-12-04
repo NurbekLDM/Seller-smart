@@ -451,7 +451,7 @@
 
       // Revoke server-side FIRST, while the session is still readable —
       // signOut() needs it to reach the auth endpoint at all.
-      try { client.auth.signOut(); } catch (_) { /* fire-and-forget revocation */ }
+      try { client.auth.signOut({ scope: 'local' }); } catch (_) { /* fire-and-forget revocation */ }
       clearInternalSession();
       purgeSupabaseStorage();
       setAuthCookie('', 0);
@@ -732,7 +732,7 @@
         var expired = profile && profile.expires_at && new Date(profile.expires_at).getTime() <= Date.now();
         if (!profile || !profile.active || expired) {
           clearInternalSession();
-          return Promise.resolve(client.auth.signOut()).catch(function () {}).then(function () {
+          return Promise.resolve(client.auth.signOut({ scope: 'local' })).catch(function () {}).then(function () {
             purgeSupabaseStorage();
             setAuthCookie('', 0);
             window.location.replace('/login.html');
@@ -765,7 +765,7 @@
             return new Promise(function () {}); // page is navigating away
           }
           clearInternalSession();
-          return Promise.resolve(client.auth.signOut()).catch(function () {}).then(function () {
+          return Promise.resolve(client.auth.signOut({ scope: 'local' })).catch(function () {}).then(function () {
             purgeSupabaseStorage();
             setAuthCookie('', 0);
             window.location.replace('/login.html?session=noproduct');

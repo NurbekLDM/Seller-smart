@@ -68,7 +68,7 @@
           }
           doomed.forEach(function (key) { localStorage.removeItem(key); });
         } catch (_) { /* unreadable storage */ }
-        try { client.auth.signOut(); } catch (_) { /* best effort */ }
+        try { client.auth.signOut({ scope: 'local' }); } catch (_) { /* best effort */ }
         errorBox.textContent = 'Sessiya server tomonidan qabul qilinmadi. Qaytadan kiring — muammo takrorlansa, administratorga xabar bering.';
       } else if (/[?&]session=noproduct(&|$)/.test(window.location.search)) {
         // Signed out by the app: the account has neither product enabled.
@@ -117,12 +117,12 @@
                 throw new Error('Ma’lumotlar bazasiga ulanib bo‘lmadi. Birozdan so‘ng qayta urinib ko‘ring.');
               }
               if (!profile || !profile.active) {
-                return client.auth.signOut().then(function () {
+                return client.auth.signOut({ scope: 'local' }).then(function () {
                   throw new Error('Hisobingiz faol emas. Administratorga murojaat qiling.');
                 });
               }
               if (profile.expires_at && new Date(profile.expires_at).getTime() <= Date.now()) {
-                return client.auth.signOut().then(function () {
+                return client.auth.signOut({ scope: 'local' }).then(function () {
                   throw new Error('Hisobingiz muddati tugagan. Administratorga murojaat qiling.');
                 });
               }
@@ -133,7 +133,7 @@
                  column yet grants both. */
               var products = Array.isArray(profile.products) ? profile.products : ['analytics', 'erp'];
               if (!isStaff && !products.length) {
-                return client.auth.signOut().then(function () {
+                return client.auth.signOut({ scope: 'local' }).then(function () {
                   throw new Error('Bu hisobga hech qanday mahsulot (Analitika yoki ERP) ulanmagan. Administratorga murojaat qiling.');
                 });
               }

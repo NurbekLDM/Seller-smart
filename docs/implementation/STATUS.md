@@ -87,3 +87,8 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 - ERP 119.3: Excel tiklash server yo'li orqali (`server/erp119.mjs` patch'lari `excel-server-restore*`, loader va ERP ichida). Mahalliy sinov (yamalgan ERP + soxta server adapteri): eski v20 parolli Excel → 2 mahsulot/1 sotuv/1 mijoz serverga, joriy loginlar saqlandi, eski parollar ketmadi, 28 000 belgidan uzun qiymat yig'ildi — PASS; ERP 119.3 parolsiz Excel eksport → qayta tiklash (52 kalit) — PASS; UI tugma/matn — PASS. Production: NOT_RUN.
 - Eski `/erp.html`: `v20ConfirmAdminPassword` Supabase paroli bilan, `importFile` 100 MB. Brauzerda NOT_RUN (faqat sintaksis tekshirildi).
 - `srerp_analytics_parent_state` ERP qurilmasiga yuklanmaydi (localStorage kvota xatosi). Production'da NOT_RUN.
+
+## 2026-12-04 — Refresh xatosi va ikki sayt sessiyasi
+
+- ERP 119.3 login → refresh'da "Avval eski yuborish navbatini ZIP zaxiraga saqlab…": `hydrateBeforeBoot` analitika `outbox` tekshiruvi olib tashlandi (patch `analytics-outbox-hydrate`). Mahalliy sinov: yamalmagan ERP — xato qayta chiqdi; yamalgan — hydrate OK, ERP ochildi — PASS. `test-erp119` PASS. Production: NOT_RUN.
+- Chiqish endi `signOut({ scope: 'local' })` (6 fayl) — boshqa saytdagi sessiya saqlanadi. Testlar (`test-scope119`, `test-kv119`) PASS; ikki sayt bitta brauzerda: NOT_RUN.

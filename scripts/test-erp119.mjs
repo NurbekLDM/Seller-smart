@@ -49,6 +49,8 @@ assert.equal(merge3(null, J([{ id: 1 }, { id: 1 }]), J([{ id: 2 }])), J([{ id: 1
 
 // Vendor HTML patch.
 const EXCEL_OLD = "if(result.manifest?.scope==='erp-excel')fail('Excelni avval lokal ERPga tiklang, keyin to‘liq ZIP oling.');";
+const OUTBOX_OLD = "||before.databases.find(d=>d.id==='analytics').stores.workspaces.some(r=>r.value?.outbox?.length))throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');";
+const OUTBOX_NEW = ")throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');";
 const EXCEL_NEW = "if(result.manifest?.scope==='erp-excel'){if(!provider())fail('Server ulanmagan.');result={...result,snapshot:root.SRExcelBackup114.merge(result.snapshot,validate(await driver.read()))};}";
 const vendor = readFileSync(root + 'releases/sellersmart-erp-119.3/SellerSmart_ERP_119_3.html', 'utf8');
 const patched = patchErp119Html(vendor, { syncVersion: 't', inner: false });
@@ -62,7 +64,8 @@ assert.ok(patched.slice(loaderAt).includes('},180000);'), 'watchdog widened');
 assert.equal(patched.length - vendor.length > 0, true);
 assert.equal(patched.replace(/<script src="\/assets\/app-config\.js"><\/script>\n<script src="\/assets\/vendor\/supabase\.js"><\/script>\n<script src="\/erp119\/sync\.js\?v=t"><\/script>\n/, '')
   .replace('if(window.SRCloud119)await window.SRCloud119.ready;', '').replace('},180000);', '},30000);')
-  .replace(EXCEL_NEW, () => EXCEL_OLD), vendor, 'nothing else changed');
+  .replace(EXCEL_NEW, () => EXCEL_OLD).replace(OUTBOX_NEW, () => OUTBOX_OLD), vendor, 'nothing else changed');
+assert.equal(patched.split(OUTBOX_OLD).length - 1, 0, 'loader: analytics queue no longer blocks the server load');
 assert.equal(patched.split(EXCEL_NEW).length - 1, 1, 'loader engine: Excel restores through the server');
 assert.throws(() => patchErp119Html('<html></html>', { inner: false }), /loader script not found/);
 assert.throws(() => patchErp119Html('<html></html>'), /payload not found/);

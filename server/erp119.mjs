@@ -102,6 +102,20 @@ const INNER_PATCHES = [
     find: "if(!confirm('Serverda zaxiradan yangi ish maydoni yaratiladi. Davom etilsinmi?'))return;",
     replace: "if(!confirm(selected.manifest?.scope==='erp-excel'?'Serverdagi ERP jadvallari Excel zaxiradagi ma’lumotlar bilan almashtirilsinmi? Login, ruxsat, chat va analitika saqlanadi; joriy baza serverda arxivlanadi. Barcha qurilmalar yangilanadi.':'Serverda zaxiradan yangi ish maydoni yaratiladi. Davom etilsinmi?'))return;"
   },
+  /* The ERP's analytics module (analytics91Core) queues an event id in its
+     own "outbox" for every document it sees, to be sent to the vendor's
+     analytics server — which SellerSmart does not run, so the queue never
+     empties. Before loading the server copy the ERP refuses to start while
+     that queue is not empty ("Avval eski yuborish navbatini ZIP zaxiraga
+     saqlab..."), so every owner's ERP opened once and then failed on the
+     next refresh. Here the whole analytics database is synced to the
+     server as it is (erp119/sync.js, idb:analytics), events included, so
+     that check is dropped; the chat queue and old sync queue checks stay. */
+  {
+    name: 'analytics-outbox-hydrate',
+    find: "||before.databases.find(d=>d.id==='analytics').stores.workspaces.some(r=>r.value?.outbox?.length))throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');",
+    replace: ")throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');"
+  },
   {
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",
@@ -113,7 +127,7 @@ const INNER_PATCHES = [
    frame uses that one (transferRuntime113: "if(shared)"), so the server
    restore of an Excel backup is patched there too (see the inner patch of
    the same name). */
-const OUTER_PATCHES = INNER_PATCHES.filter((p) => p.name === 'excel-server-restore');
+const OUTER_PATCHES = INNER_PATCHES.filter((p) => ['excel-server-restore', 'analytics-outbox-hydrate'].includes(p.name));
 
 function patchOuter(source) {
   let out = source;

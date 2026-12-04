@@ -532,7 +532,7 @@
       await flush();
       if (pending.size && !root.confirm(pending.size + ' ta o‘zgarish hali serverga yetmadi. Ular shu qurilmada qoladi va keyingi kirishda yuboriladi. Chiqilsinmi?')) return;
     }
-    await client.auth.signOut().catch(() => {});
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
     toLogin();
   }
 

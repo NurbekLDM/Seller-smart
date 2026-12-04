@@ -136,7 +136,7 @@
     }
 
     document.getElementById('logout').onclick = function () {
-      client.auth.signOut().catch(function () {}).then(function () {
+      client.auth.signOut({ scope: 'local' }).catch(function () {}).then(function () {
         document.cookie = 'sr-access-token=; Path=/; Max-Age=0; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
         location.replace('/login.html');
       });

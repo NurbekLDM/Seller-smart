@@ -708,7 +708,7 @@
       }
       if (!profile || !profile.active) {
         announce('error', 'Hisob faol emas');
-        await client().auth.signOut();
+        await client().auth.signOut({ scope: 'local' });
         return;
       }
       var isOwner = !profile.workspace_owner;
