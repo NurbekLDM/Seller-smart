@@ -83,6 +83,8 @@ assert.equal(innerPatched.split("sr119Hook('employeeSaved'").length - 1, 2, 'emp
 assert.equal(innerPatched.split('function sr119Hook(').length - 1, 1);
 assert.equal(innerPatched.split(EXCEL_NEW).length - 1, 1, 'ERP engine: Excel restores through the server');
 assert.ok(!innerPatched.includes("selected.manifest?.scope==='erp-excel';"), 'server restore button allowed for Excel');
+assert.equal(innerPatched.split('window.sr119ApplyRemote=function(rows)').length - 1, 1, 'live-update hook keeps the sync storage');
+assert.ok(innerPatched.includes('const storage70=window.emp70.takeSyncStorage();window.sr119ApplyRemote='), 'hook set right where the ERP hands out its sync storage');
 assert.throws(() => patchErp119Inner(innerPatched), /found 0 times/, 'a patched ERP is not patched twice');
 const full = patchErp119Html(vendor, { syncVersion: 't' });
 assert.equal(unpack(full), innerPatched, 'served page carries the patched ERP');

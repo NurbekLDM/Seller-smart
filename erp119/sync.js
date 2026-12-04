@@ -13,8 +13,12 @@
              localStorage, and sent with the revision it was based on
              (erp119_put); a conflict is merged and re-sent;
      others  Realtime on erp119_head tells this device that another one
-             changed a key; the user gets a "refresh" prompt, and any key both
-             sides changed is merged on the next write.
+             changed a key; only that key's new value is fetched and written
+             into the ERP's storage (emp70's sync storage, patched in by
+             server/erp119.mjs "remote-apply-hook"), and the open screen is
+             redrawn once the user is not typing. A key both sides changed
+             is merged on the next write. Missed events (sleep, lost
+             connection) are caught up from erp119_head.
 
    Synced: every localStorage key the ERP itself allows in backups
    (SRTransfer113.keyAllowed) and the "analytics" and "uzum" IndexedDB
@@ -98,6 +102,12 @@
   const IDB_SYNC = { 'smart-retail-analytics91': 'analytics', 'uzum-analytics-pro': 'uzum' };
   const STORAGE_DEBOUNCE_MS = 800;
   const IDB_DEBOUNCE_MS = 2500;
+  /* The ERP's analytics database announces a change every few seconds even
+     when nobody works (its own bookkeeping), and it is sent as one packed
+     blob: at most once a minute, and without showing "Yuborilmoqda". */
+  const IDB_MIN_INTERVAL_MS = 60000;
+  const REMOTE_DEBOUNCE_MS = 300;    // gather keys another device saved together
+  const CATCHUP_MS = 120000;         // re-check erp119_head for missed events
   const RETRY_MAX_MS = 60000;
   const BATCH_BYTES = 4 * 1024 * 1024;
 
@@ -182,6 +192,16 @@
   let inflight = null;
   let timer = null;
   let retryMs = 2000;
+  let idbDueAt = 0;          // the packed databases are not sent before this time
+  const incoming = new Set();  // keys another device changed, to be fetched
+  let incomingTimer = null;
+  let pulling = false;
+  let pullAgain = false;
+  let pullRetryMs = 2000;
+  const uiKeys = new Set();    // applied from another device, screen not redrawn yet
+  let uiTimer = null;
+  const visiblePending = () => { let n = 0; for (const k of pending) if (!k.startsWith('idb:')) n++; return n; };
+  const nextDelay = () => (visiblePending() ? STORAGE_DEBOUNCE_MS : Math.max(IDB_DEBOUNCE_MS, idbDueAt - Date.now()));
 
   function loadState() {
     try { return JSON.parse(lsGet(STATE_KEY) || 'null') || {}; } catch (_) { return {}; }
@@ -340,7 +360,7 @@
 
   function updateMode() {
     if (mode === 'auth' || mode === 'error' || mode === 'offline') { render(); return; }
-    mode = pending.size ? 'pending' : 'synced';
+    mode = visiblePending() ? 'pending' : 'synced';
     render();
   }
 
@@ -353,7 +373,7 @@
         await pushPending();
         retryMs = 2000;
         if (!pending.size) lastError = '';
-        if (mode !== 'auth') mode = pending.size ? 'pending' : 'synced';
+        if (mode !== 'auth') mode = visiblePending() ? 'pending' : 'synced';
       } catch (error) {
         if (/workspace was restored/.test(error.message || '')) {
           // A backup was restored onto the server after this page loaded:
@@ -377,7 +397,7 @@
         inflight = null;
         render();
       }
-      if (pending.size && !timer && !paused) schedule(STORAGE_DEBOUNCE_MS);
+      if (pending.size && !timer && !paused) schedule(nextDelay());
     })();
     return inflight;
   }
@@ -389,6 +409,8 @@
       const sigs = new Map();
       for (const key of [...pending]) {
         if (staffSkips(key)) { pending.delete(key); continue; }
+        if (key.startsWith('idb:') && Date.now() < idbDueAt) continue;   // stays queued
+        if (key.startsWith('idb:')) idbDueAt = Date.now() + IDB_MIN_INTERVAL_MS;
         const { value, sig } = await localValue(key);
         const k = known.get(key);
         if (k && k.sig !== undefined && k.sig === sig) { pending.delete(key); continue; }
@@ -436,9 +458,14 @@
     // so the local database is re-sent.
     known.set(key, { rev: r.revision, value: theirs, sig: key.startsWith('idb:') ? undefined : theirs });
     if (!key.startsWith('idb:') && merged !== sentEntry.value && merged != null) {
-      T.assertWritable();
-      root.localStorage.setItem(key, merged);   // through the ERP's gate; the ERP re-reads on render
-      remoteNewer.add(key);
+      // The other side's records go into this device's copy now; the merged
+      // value stays queued and is sent on top of the server's revision.
+      if (applyRemote([[key, merged]])) queueUi([key]);
+      else {
+        T.assertWritable();
+        root.localStorage.setItem(key, merged);   // through the ERP's gate
+        remoteNewer.add(key);
+      }
     }
     if (merged === theirs) pending.delete(key);
     else pending.add(key);
@@ -446,14 +473,28 @@
 
   function onInvalidated(event) {
     if (!owner) return;
-    let delay = STORAGE_DEBOUNCE_MS;
+    let visible = false;
+    let added = false;
     for (const k of event?.keys || []) {
       let key = null;
-      if (k.startsWith('idb:')) { key = serverKeyForIdb(k.slice(4)); delay = Math.max(delay, IDB_DEBOUNCE_MS); }
+      if (k.startsWith('idb:')) key = serverKeyForIdb(k.slice(4));
       else if (T.keyAllowed(k)) key = k;
-      if (key && !staffSkips(key)) pending.add(key);
+      if (!key || staffSkips(key)) continue;
+      if (!key.startsWith('idb:') && !pending.has(key)) {
+        // Rewritten with the value the server already has (or just applied
+        // from another device): nothing to send.
+        const k0 = known.get(key);
+        if (k0 && k0.sig !== undefined && lsGet(key) === k0.sig) continue;
+      }
+      pending.add(key);
+      added = true;
+      if (!key.startsWith('idb:')) visible = true;
     }
-    if (pending.size) { saveState(); updateMode(); schedule(delay); }
+    if (!added) return;
+    saveState();
+    updateMode();
+    if (visible) schedule(STORAGE_DEBOUNCE_MS);
+    else if (!timer) schedule(nextDelay());
   }
 
   /* ---------------------------------------------------------- realtime -- */
@@ -463,12 +504,168 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'erp119_head', filter: 'workspace_id=eq.' + ws }, (payload) => {
         const row = payload.new && payload.new.key ? payload.new : null;
         if (!row || row.device === DEVICE || staffSkips(row.key)) return;
+        // The packed analytics/uzum databases change all the time and are
+        // only loaded when the ERP opens; no prompt for them.
+        if (row.key.startsWith('idb:') || row.deleted) return;
         const k = known.get(row.key);
         if (k && k.rev != null && Number(k.rev) >= Number(row.revision)) return;
-        remoteNewer.add(row.key);
-        render();
+        incoming.add(row.key);
+        schedulePull(REMOTE_DEBOUNCE_MS);
       })
-      .subscribe();
+      .subscribe((status) => { if (status === 'SUBSCRIBED') catchUp(); });
+  }
+
+  function frameWindow() {
+    try { return doc.getElementById('smartRetailErpFrame')?.contentWindow || null; } catch (_) { return null; }
+  }
+
+  // Writes values from the server into the ERP's storage without going
+  // through its access gate (they are already what this account may hold)
+  // and without announcing a write (nothing to send back).
+  function applyRemote(rows) {
+    const fw = frameWindow();
+    if (!fw || typeof fw.sr119ApplyRemote !== 'function') return false;
+    fw.sr119ApplyRemote(rows);
+    return true;
+  }
+
+  function schedulePull(delay) {
+    if (incomingTimer) return;
+    incomingTimer = root.setTimeout(() => { incomingTimer = null; pullIncoming(); }, delay);
+  }
+
+  async function fetchKeys(keys) {
+    const rows = [];
+    for (let i = 0; i < keys.length; i += 100) {
+      const part = keys.slice(i, i + 100);
+      if (wsOwner) {
+        const { data, error } = await client.from('erp119_kv').select('key,value,revision').in('key', part);
+        if (error) throw Object.assign(new Error(error.message), { code: error.code });
+        rows.push(...data);
+      } else {
+        const r = await api('/api/erp119/pull?keys=' + encodeURIComponent(JSON.stringify(part)));
+        for (const x of r.rows || []) {
+          if (x.withheld) withheld.add(x.key);
+          else rows.push(x);
+        }
+      }
+    }
+    return rows;
+  }
+
+  async function pullIncoming() {
+    if (pulling) { pullAgain = true; return; }
+    if (mode === 'restored' || !ws || !incoming.size) return;
+    const fw = frameWindow();
+    if (!fw || typeof fw.sr119ApplyRemote !== 'function') {
+      // ERP without the hook (not booted yet, or an old cached page): the
+      // old way, a prompt to reload.
+      for (const k of incoming) remoteNewer.add(k);
+      incoming.clear();
+      render();
+      return;
+    }
+    const all = [...incoming];
+    incoming.clear();
+    // A key changed here too: the next write gets a conflict and merges it.
+    const keys = all.filter((k) => !pending.has(k));
+    if (keys.length < all.length && owner) schedule(0);
+    if (!keys.length) return;
+    pulling = true;
+    try {
+      const rows = await fetchKeys(keys);
+      const apply = [];
+      for (const r of rows) {
+        if (staffSkips(r.key) || r.key.startsWith('idb:') || !T.keyAllowed(r.key) || typeof r.value !== 'string') continue;
+        if (pending.has(r.key)) continue;                     // changed here meanwhile: merged on the next write
+        const k = known.get(r.key);
+        if (k && k.rev != null && Number(k.rev) >= Number(r.revision)) continue;
+        const local = lsGet(r.key);
+        // An edit made here that is not queued yet: never overwrite it; the
+        // write that follows merges both.
+        if (k && k.sig !== undefined && local !== k.sig) { pending.add(r.key); continue; }
+        known.set(r.key, { rev: r.revision, value: r.value, sig: r.value });
+        remoteNewer.delete(r.key);
+        if (local !== r.value) apply.push([r.key, r.value]);
+      }
+      if (apply.length) { applyRemote(apply); queueUi(apply.map((a) => a[0])); }
+      saveState();
+      if (pending.size && owner) schedule(nextDelay());
+      pullRetryMs = 2000;
+    } catch (error) {
+      for (const k of keys) incoming.add(k);
+      if (error.status === 401 || /JWT/i.test(error.message || '')) await client.auth.refreshSession().catch(() => {});
+      root.setTimeout(() => schedulePull(0), pullRetryMs);
+      pullRetryMs = Math.min(pullRetryMs * 2, RETRY_MAX_MS);
+    } finally {
+      pulling = false;
+      render();
+      if (pullAgain) { pullAgain = false; schedulePull(0); }
+    }
+  }
+
+  // Changes this device missed (asleep, connection lost): erp119_head holds
+  // only keys and revisions, so this check is small.
+  async function catchUp() {
+    if (!ws || !owner || mode === 'restored') return;
+    try {
+      const { data, error } = await client.from('erp119_head').select('key,revision,deleted').eq('workspace_id', ws);
+      if (error) return;
+      for (const h of data || []) {
+        if (h.deleted || h.key.startsWith('idb:') || staffSkips(h.key)) continue;
+        const k = known.get(h.key);
+        if (k && k.rev != null && Number(k.rev) >= Number(h.revision)) continue;
+        incoming.add(h.key);
+      }
+      if (incoming.size) schedulePull(0);
+    } catch (_) { /* next time */ }
+  }
+
+  /* The ERP draws each screen from storage when it is shown: after values
+     from another device are written, the open screen is shown again — but
+     not while the user is typing or has a dialog open (that would lose
+     their input); then a little later. */
+  function queueUi(keys) {
+    for (const k of keys) uiKeys.add(k);
+    if (!uiTimer) uiTimer = root.setTimeout(refreshUi, 250);
+  }
+
+  function userBusy(fw) {
+    const d = fw.document;
+    if (d.querySelector('.modal.show, dialog[open], .swal2-container')) return true;
+    const a = d.activeElement;
+    if (!a || a === d.body) return false;
+    if (a.isContentEditable || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT') return true;
+    if (a.tagName === 'INPUT' && !/^(button|checkbox|radio|submit|reset|file|range|color)$/i.test(a.type) && a.value) return true;
+    return false;
+  }
+
+  function refreshUi() {
+    uiTimer = null;
+    const fw = frameWindow();
+    if (!fw || !uiKeys.size) { uiKeys.clear(); return; }
+    let busy = doc.hidden;
+    try { busy = busy || userBusy(fw); } catch (_) { /* */ }
+    if (busy) { uiTimer = root.setTimeout(refreshUi, 1500); return; }
+    const keys = [...uiKeys];
+    uiKeys.clear();
+    try {
+      const d = fw.document;
+      if (keys.includes(USERS_KEY)) fw.emp70?.revalidate?.();
+      for (const name of ['srerp:products-changed', 'smart-retail-products-change', 'srerp:pos-data91', 'srerp:inventory102']) {
+        fw.dispatchEvent(new fw.CustomEvent(name, { detail: { source: 'SR119', type: 'REMOTE', keys } }));
+      }
+      const section = d.querySelector('.view-section.active');
+      const view = section?.id?.replace(/^view-/, '');
+      if (view && typeof fw.switchView === 'function') {
+        const boxes = [d.scrollingElement, section, ...section.querySelectorAll('.table-responsive')].filter(Boolean);
+        const at = boxes.map((el) => [el, el.scrollTop, el.scrollLeft]);
+        fw.switchView(view);
+        for (const [el, top, left] of at) { el.scrollTop = top; el.scrollLeft = left; }
+      }
+    } catch (error) {
+      console.warn('SellerSmart: ekranni yangilashda xato', error);
+    }
   }
 
   /* ---------------------------------------------------------------- UI -- */
@@ -484,7 +681,7 @@
       chip.onclick = toggleMenu;
       doc.body.append(chip);
     }
-    const n = pending.size;
+    const n = visiblePending();
     const view = {
       starting: ['#475569', 'Ulanmoqda…'],
       synced: ['#15803d', '● Serverda saqlangan'],
@@ -528,6 +725,7 @@
   }
 
   async function signOut() {
+    idbDueAt = 0;   // send the analytics database now too
     if (pending.size) {
       await flush();
       if (pending.size && !root.confirm(pending.size + ' ta o‘zgarish hali serverga yetmadi. Ular shu qurilmada qoladi va keyingi kirishda yuboriladi. Chiqilsinmi?')) return;
@@ -973,11 +1171,17 @@
     await T.boot();
     T.subscribeInvalidation(onInvalidated);
     subscribeRealtime();
-    root.addEventListener('online', () => { if (mode === 'offline') mode = 'pending'; flush(); });
+    root.addEventListener('online', () => { if (mode === 'offline') mode = 'pending'; flush(); catchUp(); });
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.hidden) return;
+      catchUp();
+      if (uiKeys.size && !uiTimer) refreshUi();
+    });
+    root.setInterval(() => { if (!doc.hidden) catchUp(); }, CATCHUP_MS);
     mode = pending.size ? 'pending' : 'synced';
     resolveReady();
     render();
-    if (pending.size) schedule(IDB_DEBOUNCE_MS);
+    if (pending.size) schedule(visiblePending() ? STORAGE_DEBOUNCE_MS : IDB_DEBOUNCE_MS);
     importLocalChat().catch((e) => toast('Lokal chatni serverga ko‘chirib bo‘lmadi: ' + (e.message || e), true));
     if (wsOwner) staffNotInErp(rows.find((r) => r.key === USERS_KEY)?.value).catch(() => { /* a notice only */ });
   }

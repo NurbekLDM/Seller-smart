@@ -120,6 +120,18 @@ const INNER_PATCHES = [
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",
     replace: "put(UK,users().map(x=>x.id===id?next:x));sr119Hook('employeeSaved',safeUser(next),'',false);audit(archive?'ARCHIVE':'STATUS'"
+  },
+  /* Live updates from other devices (erp119/sync.js applyRemote). The ERP
+     hands one raw storage to a sync script while it starts
+     (emp70.takeSyncStorage): writes through it skip the access gate and
+     clear the employee projection cache, as a server sync needs. Its own
+     legacy sync script takes it and then stops (SRSplitLegacySync118), so
+     the storage is kept here for SellerSmart's adapter. It accepts only
+     keys the transfer engine syncs. */
+  {
+    name: 'remote-apply-hook',
+    find: "(function smartRetailServerSync() { const storage70=window.emp70.takeSyncStorage();",
+    replace: "(function smartRetailServerSync() { const storage70=window.emp70.takeSyncStorage();window.sr119ApplyRemote=function(rows){const T=window.SRTransfer113;for(const r of rows||[]){const k=String(r[0]);if(!T||!T.keyAllowed(k))continue;if(r[1]==null)storage70.removeItem(k);else storage70.setItem(k,String(r[1]))}};"
   }
 ];
 

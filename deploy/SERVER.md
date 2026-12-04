@@ -253,3 +253,21 @@ patch'lari server kodida). Bazaga migratsiya kerak emas.
   yopilardi. Endi `signOut({ scope: 'local' })` — faqat shu brauzer/sayt.
 
 Yangilash: `git pull` va `sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.
+
+## Avtomatik jonli sinxron (2026-12-04)
+
+- Boshqa qurilma (admin yoki xodim) saqlagan o'zgarish endi sahifani yangilamasdan
+  keladi: Realtime xabaridan keyin faqat o'zgargan kalit yuklanadi (egasi —
+  `erp119_kv`, xodim — `GET /api/erp119/pull?keys=[...]`, o'z doirasida), ERP
+  xotirasiga yoziladi va ochiq ekran qayta chiziladi. Foydalanuvchi maydonga
+  yozayotgan yoki oyna (modal) ochiq bo'lsa — ekran keyinroq yangilanadi, ma'lumot
+  esa darhol joyida. Uxlab qolgan/uzilgan qurilma `erp119_head` dan yetishmagan
+  o'zgarishlarni oladi (ko'rinishga qaytganda, internet qaytganda, har 2 daqiqada).
+- Indikator: ERP analitika bazasi har ~8 soniyada o'zgarish e'lon qiladi; u endi
+  "Yuborilmoqda" ko'rsatmaydi va daqiqasiga ko'pi bilan bir marta yuboriladi.
+- Ikkala tomon bir kalitni bir vaqtda o'zgartirsa — avvalgidek yozuvma-yozuv
+  birlashtiriladi (ustidan yozilmaydi).
+
+Yangilash: `cd /opt/smartseller/app && git pull` va
+`sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.
+Ochiq turgan ERP oynalarini bir marta yangilash kerak (yangi kod yuklanishi uchun).

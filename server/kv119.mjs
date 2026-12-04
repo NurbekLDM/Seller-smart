@@ -8,7 +8,8 @@
 
    Routes (on the ERP host):
      GET  /api/erp119/pull     the workspace as this employee may hold it:
-                               { epoch, rows: [{ key, value, revision, withheld? }] }
+                               { epoch, rows: [{ key, value, revision, withheld? }] };
+                               ?keys=["k1",...] returns only those keys
      POST /api/erp119/put      { entries: [{ key, value, base }], device, epoch }
                                → [{ key, status: ok|conflict|forbidden, revision, value?, error? }]
      POST /api/erp119/verify   { username, password } → { ok } — the ERP asks
@@ -166,9 +167,19 @@ export function createKv119({ env, vendorHtmlPath, audit }) {
 
   async function route(req, res, path) {
     if (path === '/pull' && req.method === 'GET') {
+      // ?keys=["k1","k2"]: only these (live updates from other devices).
+      let only = null;
+      const wanted = new URL(req.url, 'http://x').searchParams.get('keys');
+      if (wanted != null) {
+        let list;
+        try { list = JSON.parse(wanted); } catch (_) { throw fail(400, 'Kalitlar ro‘yxati noto‘g‘ri.'); }
+        if (!Array.isArray(list) || list.length > 200 || list.some((k) => typeof k !== 'string' || !k || k.length > 1000)) throw fail(400, 'Kalitlar ro‘yxati noto‘g‘ri.');
+        only = new Set(list);
+      }
       const { S, c, me } = await staffContext(req);
       const rows = [];
       for (const [key, value] of c.values) {
+        if (only && !only.has(key)) continue;
         const revision = c.revs.get(key);
         let shown = null;
         try { shown = S.project(c.values, me, key, value); } catch (e) {

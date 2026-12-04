@@ -200,6 +200,16 @@ try {
     assert.deepEqual(JSON.parse(row(again, 'srerp_products').value).map((p) => p.id), ['p1', 'p3']);
   });
 
+  await check('pull ?keys= returns only those keys, still cut to their scope', async () => {
+    const some = await call('/pull?keys=' + encodeURIComponent(JSON.stringify(['srerp_products', 'srerp_ai_hub_v99'])), 'tok-ali');
+    assert.equal(some.status, 200);
+    assert.deepEqual(some.data.rows.map((r) => r.key).sort(), ['srerp_ai_hub_v99', 'srerp_products']);
+    assert.deepEqual(JSON.parse(row(some, 'srerp_products').value).map((p) => p.id), ['p1', 'p3']);
+    assert.equal(row(some, 'srerp_ai_hub_v99').withheld, true);
+    assert.equal((await call('/pull?keys=nope', 'tok-ali')).status, 400);
+    assert.equal((await call('/pull?keys=' + encodeURIComponent(JSON.stringify([1])), 'tok-ali')).status, 400);
+  });
+
   await check('a restore on the server (epoch) stops old writes', async () => {
     db.epoch = 1;
     const out = await call('/put', 'tok-ali', { entries: [{ key: 'srerp_theme', value: '"x"', base: null }], epoch: 0 });

@@ -92,3 +92,12 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 
 - ERP 119.3 login → refresh'da "Avval eski yuborish navbatini ZIP zaxiraga saqlab…": `hydrateBeforeBoot` analitika `outbox` tekshiruvi olib tashlandi (patch `analytics-outbox-hydrate`). Mahalliy sinov: yamalmagan ERP — xato qayta chiqdi; yamalgan — hydrate OK, ERP ochildi — PASS. `test-erp119` PASS. Production: NOT_RUN.
 - Chiqish endi `signOut({ scope: 'local' })` (6 fayl) — boshqa saytdagi sessiya saqlanadi. Testlar (`test-scope119`, `test-kv119`) PASS; ikki sayt bitta brauzerda: NOT_RUN.
+
+## 2026-12-04 — Avtomatik jonli sinxron (ERP 119.3)
+
+- `erp119/sync.js`: Realtime → faqat o'zgargan kalit yuklanadi va ERP'ga yoziladi (patch `remote-apply-hook`: ERP'ning `emp70.takeSyncStorage` xotirasi), ekran `switchView` bilan qayta chiziladi (yozish/modal paytida kechiktiriladi); `erp119_head` catch-up. `server/kv119.mjs`: `/pull?keys=`.
+- Indikator: analitika IndexedDB yashirin, daqiqada ≤1 yuborish; qiymat o'zgarmagan yozuv navbatga tushmaydi.
+- Testlar: `test-kv119` (14, yangi `?keys=`), `test-erp119` (ilmoq), `test-scope119`, `test-merge` — PASS.
+- Mahalliy ikki qurilma sinovi (real `sync.js` + xotiradagi soxta Supabase, ikki origin): bo'sh turganda chip 25 s o'zgarmadi, put 0 — PASS; A mahsulot qo'shdi → B da reload'siz ekranda, B qaytarib yubormadi — PASS; A va B bir vaqtda `srerp_products` ni o'zgartirdi → 1 conflict, ikkala o'zgarish saqlandi, A/B/server bir xil — PASS; yozish paytida ekran chizilmadi, blur'dan keyin yangilandi — PASS; 500 mahsulot (813 KB) B ga yetdi — PASS.
+- NOT_RUN: xodim hisobi bilan haqiqiy server (`/api/erp119/pull?keys=`) brauzerda; production'da admin+xodim parallel ish.
+- Cheklov: kalit darajasida — bitta sotuv `srerp_products` ni butunlay (yuzlab KB) qayta yuklaydi; yozuv darajasidagi farq keyingi bosqich.
