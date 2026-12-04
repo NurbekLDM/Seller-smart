@@ -222,3 +222,20 @@ mos kelmaydi, ruxsatni egasi tanlashi kerak.
 `sr-auth: token refused ... status: 403` — brauzerda eskirgan yoki eski Supabase
 loyihasidan qolgan sessiya. Server cookie'ni o'chirib, kirish sahifasiga yuboradi; qayta
 kirish yetarli.
+
+## Excel backup va brauzer xotirasi (2026-12-04)
+
+- **ERP 119.3 da Excel'dan tiklash** endi server orqali ishlaydi (avval vendor kodi
+  serverga ulangan rejimda Excel'ni butunlay rad etardi). Zaxira va ko'chirish → Excel
+  faylni tanlang → "Serverda yangi ish maydoniga tiklash". ERP jadvallari almashadi;
+  login, ruxsat, chat va analitika saqlanadi; eski baza `erp119_kv_archive` da qoladi,
+  boshqa qurilmalar yangilanadi. Faqat egasi; ERP administrator paroli so'raladi.
+  Eski v20 (parolli) va yangi (parolsiz) Excel fayllari ikkalasi qabul qilinadi —
+  ulardagi login/parollar hech qachon tiklanmaydi.
+- **Eski ERP (`/erp.html`) Excel tiklash**: parol sifatida endi SellerSmart hisobi paroli
+  so'raladi (Supabase tekshiradi); fayl chegarasi 5 MB → 100 MB.
+- **"exceeded the quota" (`srerp_analytics_parent_state`)**: Uzum Analitika holati ERP
+  qurilmasiga endi yuklanmaydi (ERP 119.3 uni ishlatmaydi). Serverdagi nusxasi joyida.
+
+Yangilash: `git pull` va `sh /opt/smartseller/supabase/run.sh restart app` (sahifa
+patch'lari server kodida). Bazaga migratsiya kerak emas.

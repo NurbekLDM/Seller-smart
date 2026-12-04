@@ -73,12 +73,57 @@ const INNER_PATCHES = [
     find: "username&&!verify(String(password||''),u.passwordHash)",
     replace: "username&&!((r=>r===undefined?verify(String(password||''),u.passwordHash):r===true)(sr119Hook('verifyPassword',u.username,String(password||''))))"
   },
+  /* Excel backup restore while connected to the server. The vendor allows
+     an Excel workbook only into a local (offline) ERP and refuses both
+     paths once a server is connected, so on erp.<domain> an Excel backup
+     could not be restored at all. Here the workbook is merged into the
+     current data exactly as the local Excel restore does it
+     (SRExcelBackup114.merge: ERP tables replaced; logins, permissions,
+     chat and analytics kept) and the result goes through the server
+     restore (staged, count-verified, the old data archived), the same path
+     as a ZIP backup. Owner only (erp119_restore_owner on the server). */
+  {
+    name: 'excel-server-restore',
+    find: "if(result.manifest?.scope==='erp-excel')fail('Excelni avval lokal ERPga tiklang, keyin to‘liq ZIP oling.');",
+    replace: "if(result.manifest?.scope==='erp-excel'){if(!provider())fail('Server ulanmagan.');result={...result,snapshot:root.SRExcelBackup114.merge(result.snapshot,validate(await driver.read()))};}"
+  },
+  {
+    name: 'excel-server-restore-button',
+    find: "panel.querySelector('[data-server-restore]').disabled=!selected||!T.cloud||selected.manifest?.scope==='erp-excel';",
+    replace: "panel.querySelector('[data-server-restore]').disabled=!selected||!T.cloud;"
+  },
+  {
+    name: 'excel-server-restore-hint',
+    find: "status(selected.manifest.scope==='erp-excel'?'Excel o‘qildi. Lokal bazaga tiklash tugmasini bosing.':",
+    replace: "status(selected.manifest.scope==='erp-excel'?(T.cloud?'Excel o‘qildi. “Serverda yangi ish maydoniga tiklash” tugmasini bosing: ERP jadvallari almashadi, login, ruxsat, chat va analitika saqlanadi, eski baza serverda arxivlanadi.':'Excel o‘qildi. Lokal bazaga tiklash tugmasini bosing.'):"
+  },
+  {
+    name: 'excel-server-restore-confirm',
+    find: "if(!confirm('Serverda zaxiradan yangi ish maydoni yaratiladi. Davom etilsinmi?'))return;",
+    replace: "if(!confirm(selected.manifest?.scope==='erp-excel'?'Serverdagi ERP jadvallari Excel zaxiradagi ma’lumotlar bilan almashtirilsinmi? Login, ruxsat, chat va analitika saqlanadi; joriy baza serverda arxivlanadi. Barcha qurilmalar yangilanadi.':'Serverda zaxiradan yangi ish maydoni yaratiladi. Davom etilsinmi?'))return;"
+  },
   {
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",
     replace: "put(UK,users().map(x=>x.id===id?next:x));sr119Hook('employeeSaved',safeUser(next),'',false);audit(archive?'ARCHIVE':'STATUS'"
   }
 ];
+
+/* The loader page runs its own copy of the transfer engine, and the ERP
+   frame uses that one (transferRuntime113: "if(shared)"), so the server
+   restore of an Excel backup is patched there too (see the inner patch of
+   the same name). */
+const OUTER_PATCHES = INNER_PATCHES.filter((p) => p.name === 'excel-server-restore');
+
+function patchOuter(source) {
+  let out = source;
+  for (const p of OUTER_PATCHES) {
+    const count = out.split(p.find).length - 1;
+    if (count !== 1) throw new Error(`erp119: loader patch point "${p.name}" found ${count} times (expected 1)`);
+    out = out.replace(p.find, () => p.replace);
+  }
+  return out;
+}
 
 export function patchErp119Inner(inner) {
   let out = inner;
@@ -102,10 +147,10 @@ function patchPayload(source) {
 
 export function patchErp119Html(source, { syncVersion = '', inner = true } = {}) {
   if (inner) source = patchPayload(source);
+  if (source.lastIndexOf(LOADER_TAG) < 0) throw new Error('erp119: loader script not found in the vendor HTML');
+  if (source.indexOf(WAIT_ANCHOR, source.lastIndexOf(LOADER_TAG)) < 0) throw new Error('erp119: loader wait point not found in the vendor HTML');
+  source = patchOuter(source);
   const loaderAt = source.lastIndexOf(LOADER_TAG);
-  if (loaderAt < 0) throw new Error('erp119: loader script not found in the vendor HTML');
-  const waitAt = source.indexOf(WAIT_ANCHOR, loaderAt);
-  if (waitAt < 0) throw new Error('erp119: loader wait point not found in the vendor HTML');
 
   let loader = source.slice(loaderAt);
   loader = loader.replace(WAIT_ANCHOR, WAIT_ANCHOR + 'if(window.SRCloud119)await window.SRCloud119.ready;');

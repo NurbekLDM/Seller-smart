@@ -165,7 +165,14 @@
   // Staff: keys the server keeps from this account (server/scope119.mjs).
   // Never sent; the IndexedDB databases stay on an employee's device.
   const withheld = new Set();
-  const staffSkips = (key) => !wsOwner && (withheld.has(key) || key.startsWith('idb:'));
+  /* Keys the server holds for other SellerSmart pages, never used by ERP
+     119.3: the Uzum analytics page's state (copied in by erp119_seed from
+     workspace_kv) can be several megabytes and alone fill the browser's
+     localStorage quota ("exceeded the quota" while opening the ERP). They
+     stay on the server untouched; this page neither downloads, stores nor
+     writes them. */
+  const SERVER_ONLY = new Set(['srerp_analytics_parent_state']);
+  const staffSkips = (key) => SERVER_ONLY.has(key) || (!wsOwner && (withheld.has(key) || key.startsWith('idb:')));
   let lastToken = '';
   const remoteNewer = new Set();
   let owner = false;         // this tab holds the ERP's single-writer lock
@@ -291,13 +298,13 @@
       const shown = [];
       for (const r of rows || []) {
         if (r.withheld) withheld.add(r.key);
-        else shown.push(r);
+        else if (!SERVER_ONLY.has(r.key)) shown.push(r);
       }
       return shown;
     }
     const rows = [];
     for (let from = 0; ; from += 200) {
-      const { data, error } = await client.from('erp119_kv').select('key,value,revision').order('key').range(from, from + 199);
+      const { data, error } = await client.from('erp119_kv').select('key,value,revision').not('key', 'in', '(' + [...SERVER_ONLY].join(',') + ')').order('key').range(from, from + 199);
       if (error) throw Object.assign(new Error(error.message), { code: error.code });
       rows.push(...data);
       if (data.length < 200) break;
@@ -934,6 +941,7 @@
     // An employee's device may still hold a full copy from before the
     // server cut it to their scope: drop what they no longer get.
     if (!wsOwner) for (const k of withheld) { try { rawRemove.call(store, k); } catch (_) { /* ignore */ } }
+    for (const k of SERVER_ONLY) { try { rawRemove.call(store, k); } catch (_) { /* ignore */ } }
     const bound = lsGet(BOUND_KEY);
     const snapshot = await buildSnapshot(rows, { localFallback: bound === wsId() });
 

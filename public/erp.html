@@ -6710,11 +6710,31 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(!ok&&typeof showToast==='function')showToast('Excel backup va tiklash faqat Administrator uchun','bi-shield-lock text-danger');
     return !!ok;
   }
-  function v20ConfirmAdminPassword(message){
+  /* SellerSmart signs the owner into this ERP under an administrator entry
+     whose local password is random (auth-guard.js / erp-page.js
+     randomSecret), so nobody can type it. The owner confirms with their
+     SellerSmart password instead, checked by Supabase Auth (the page's own
+     session is not touched). Without a Supabase session (offline copy) the
+     local password is checked as before. */
+  async function v20CheckOwnerPassword(password){
+    const cfg=window.SMART_RETAIL_CONFIG||{},client=window.smartRetailSupabase;
+    if(client&&cfg.supabaseUrl&&cfg.supabaseAnonKey){
+      let email='';
+      try{const {data}=await client.auth.getSession();email=data&&data.session&&data.session.user&&data.session.user.email||'';}catch(e){email='';}
+      if(email){
+        try{
+          const r=await fetch(String(cfg.supabaseUrl).replace(/\/+$/,'')+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:cfg.supabaseAnonKey,'content-type':'application/json'},body:JSON.stringify({email,password})});
+          return r.ok;
+        }catch(e){return false;}
+      }
+    }
+    return password===String(authCurrentUser.password);
+  }
+  async function v20ConfirmAdminPassword(message){
     if(!v20RequireAdmin())return false;
-    const password=prompt(message||'Administrator parolini kiriting:');
+    const password=prompt(message||'SellerSmart hisobingiz parolini kiriting:');
     if(password===null)return false;
-    if(String(password)!==String(authCurrentUser.password)){if(typeof showToast==='function')showToast('Administrator paroli noto‘g‘ri','bi-x-circle text-danger');return false;}
+    if(!(await v20CheckOwnerPassword(String(password)))){if(typeof showToast==='function')showToast('Parol noto‘g‘ri (SellerSmart hisobi paroli kerak)','bi-x-circle text-danger');return false;}
     return true;
   }
   function v20SnapshotStorage(){
@@ -6796,7 +6816,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   async function v20ImportFile(e){
     const input=e?.target,file=input?.files?.[0];if(!file)return;
     try{await window.smartRetailErpFileGuard.requireFile(file,'importFile');}catch(error){showToast(error.message,'bi-x-circle text-danger');input.value='';return;}
-    if(!v20ConfirmAdminPassword('Excel backupni tiklash uchun joriy Administrator parolini kiriting:')){input.value='';return;}
+    if(!(await v20ConfirmAdminPassword('Excel backupni tiklash uchun SellerSmart hisobingiz parolini kiriting:'))){input.value='';return;}
     if(typeof XLSX==='undefined'){showToast('Excel kutubxonasi yuklanmagan','bi-x-circle text-danger');input.value='';return;}
     const reader=new FileReader();reader.onload=ev=>{
       try{
@@ -15059,7 +15079,7 @@ input[type="file"][data-srerp-file-invalid="1"]{border-color:var(--danger,#ef5b6
     })
   });
   const POLICIES=Object.freeze({
-    importFile:Object.freeze({id:'importFile',kind:'excel',extensions:['xlsx','xls'],accept:'.xlsx,.xls',message:'excel'}),
+    importFile:Object.freeze({id:'importFile',kind:'excel',extensions:['xlsx','xls'],accept:'.xlsx,.xls',message:'excel',maxBytes:100*1024*1024}),
     ops24ProductImportInput:Object.freeze({id:'ops24ProductImportInput',kind:'excel',extensions:['xlsx','xls'],accept:'.xlsx,.xls',message:'excel'}),
     imp29s2ExcelInput:Object.freeze({id:'imp29s2ExcelInput',kind:'excel',extensions:['xlsx'],accept:'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',message:'xlsx'}),
     sup35ExcelFile:Object.freeze({id:'sup35ExcelFile',kind:'excel',extensions:['xlsx'],accept:'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',message:'xlsx'}),
@@ -15089,7 +15109,9 @@ input[type="file"][data-srerp-file-invalid="1"]{border-color:var(--danger,#ef5b6
     if(!policy)return{ok:false,code:'policy',error:message('unknown')};
     if(!file||typeof file.name!=='string')return{ok:false,code:'missing',error:message('missing'),policy};
     const size=Number(file.size);
-    if(!Number.isFinite(size)||size<0||size>MAX_BYTES)return{ok:false,code:'size',error:message('size'),policy};
+    // A full Excel backup of a real store is well over 5 MB.
+    const limit=policy.maxBytes||MAX_BYTES;
+    if(!Number.isFinite(size)||size<0||size>limit)return{ok:false,code:'size',error:policy.maxBytes?'Fayl hajmi '+Math.round(limit/1048576)+' MB dan oshmasligi kerak':message('size'),policy};
     if(size===0)return{ok:false,code:'empty',error:message('empty'),policy};
     const extension=extensionOf(file.name);
     if(!policy.extensions.includes(extension))return{ok:false,code:'format',extension,error:formatError(policy),policy};
