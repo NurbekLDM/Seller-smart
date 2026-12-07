@@ -16,6 +16,17 @@ const mod = { exports: {} };
 new Function('module', readFileSync(root + 'erp119/sync.js', 'utf8'))(mod);
 const { merge3, applyPatch, makePatch } = mod.exports;
 
+// The interface language is this device's own setting: never synced.
+{
+  const src = readFileSync(root + 'erp119/sync.js', 'utf8');
+  const m = /const DEVICE_PREFERENCE = (\/.*\/);/.exec(src);
+  assert.ok(m, 'DEVICE_PREFERENCE defined');
+  const re = new Function('return ' + m[1])();
+  assert.ok(re.test('srerp_interface_language_v23') && re.test('srerp_interface_language_v7'));
+  assert.ok(!re.test('srerp_products') && !re.test('srerp_interface_language_v23x'));
+  assert.ok(/staffSkips = \(key\) => SERVER_ONLY\.has\(key\) \|\| deviceOnly\(key\)/.test(src), 'never sent nor applied');
+}
+
 const J = JSON.stringify;
 const P = JSON.parse;
 const base = J([{ id: 1, n: 'a' }, { id: 2, n: 'b' }, { id: 3, n: 'c' }]);
@@ -102,6 +113,8 @@ assert.equal(innerPatched.split(EXCEL_NEW).length - 1, 1, 'ERP engine: Excel res
 assert.ok(!innerPatched.includes("selected.manifest?.scope==='erp-excel';"), 'server restore button allowed for Excel');
 assert.equal(innerPatched.split('window.sr119ApplyRemote=function(rows)').length - 1, 1, 'live-update hook keeps the sync storage');
 assert.ok(innerPatched.includes('const storage70=window.emp70.takeSyncStorage();window.sr119ApplyRemote='), 'hook set right where the ERP hands out its sync storage');
+assert.ok(!innerPatched.includes("      document.documentElement.lang = currentLocale;\n      document.documentElement.setAttribute('data-language', currentLocale);"), 'language refresh no longer rewrites lang unconditionally');
+assert.ok(innerPatched.includes("if (document.documentElement.lang !== currentLocale) document.documentElement.lang = currentLocale;"), 'lang written only when it changes');
 assert.throws(() => patchErp119Inner(innerPatched), /found 0 times/, 'a patched ERP is not patched twice');
 const full = patchErp119Html(vendor, { syncVersion: 't' });
 assert.equal(unpack(full), innerPatched, 'served page carries the patched ERP');

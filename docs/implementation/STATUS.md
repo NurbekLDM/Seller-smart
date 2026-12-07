@@ -110,3 +110,11 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 - Testlar: `test-kv119` 21 (changes/patch, eski asosda birlashish, bitta yozuv maydonma-maydon, ega sessiyasi), `test-erp119` (maydon birlashuvi), `test-scope119` 20, `test-merge` — PASS.
 - Mahalliy ikki qurilma sinovi (ega 5301 + xodim "kassir" 5302; real ERP, real `sync.js` va `kv119`, Supabase soxta): 300 mahsulot (120 KB); ega 1 mahsulot qo'shdi → yuklash 361 B, xodimga 346 B, xodim ekranida, `cost` yashirin — PASS; xodim haqiqiy POS orqali sotdi → `srerp_products` patch 422 B, egada qoldiq 49, tannarx saqlandi, audit birlashdi — PASS; ega P2 narxini o'zgartirdi, xodim bir vaqtda P2 ni sotdi → narx ham, qoldiq ham saqlandi (ega/server/xodim bir xil) — PASS (o'zgartirishdan oldin narx yo'qolgan edi — FAIL, tuzatildi); 25 s bo'sh turganda chip o'zgarmadi — PASS; xodimda POS'dan tashqari `db_set` rad etildi — PASS.
 - NOT_RUN: haqiqiy Supabase/production'da admin+xodim parallel ish.
+
+## 2026-12-07 — RU tugmasi ERP'ni qotirardi; til — qurilma sozlamasi
+
+- Sabab (Avazbek xabari tasdiqlandi): RU rejimida til moduli `refresh()` har safar `<html lang/data-language>` ni shartsiz qayta yozardi; mavzu moduli (SRTheme116) shu atributlarni kuzatib, tugmasini `innerHTML` bilan qayta chizadi → `refresh` → … cheksiz sikl. Mahalliy qayta yaratildi: RU bosilgach 3000+ atribut yozuvi, 3 s taymer 14 s kechikdi (FAIL).
+- Tuzatish: ERP patch `i18n-lang-guard` (`server/erp119.mjs`) — `lang`, `data-language`, `title` faqat qiymat o'zgarsa yoziladi. Sinov: RU bosildi → 2 ta yozuv, taymer 1002 ms, ekran ruscha, bo'limlar ochiladi — PASS.
+- `erp119/sync.js`: `DEVICE_PREFERENCE` (`/^srerp_interface_language_v\d+$/`, eski `erp-page.js` dagidek) — yuborilmaydi, serverdan olinmaydi (Realtime, catch-up, boot), serverdan yuklashda qurilmadagi qiymat saqlanadi, server restore'ga kirmaydi. Sinov: serverda `ru` bor, yangi qurilma `uz` ochildi; RU tanlandi → serverga 0 yuborish; reload → `ru` saqlandi; xodim qurilmasi `uz`; mahsulot sinxroni ishlaydi — PASS.
+- Bazadagi eski yozuvlar: `scripts/cleanup-erp119-language.sql` (deploy'dan keyin). Production: NOT_RUN.
+- Testlar: `test-erp119` (patch + regex), `test-kv119` 21, `test-scope119` 20, `test-merge` — PASS.

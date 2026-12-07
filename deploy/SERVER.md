@@ -287,3 +287,17 @@ Ochiq turgan ERP oynalarini bir marta yangilash kerak (yangi kod yuklanishi uchu
 
 Yangilash: `cd /opt/smartseller/app && git pull` va
 `sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.
+
+## RU tugmasi qotishi va til sozlamasi (2026-12-07)
+
+- RU bosilganda ERP qotib qolardi (til va mavzu modullari bir-birini cheksiz
+  chaqirardi). Tuzatildi: `server/erp119.mjs` patch `i18n-lang-guard`.
+- Interfeys tili endi har qurilmaning o'z sozlamasi: serverga yuborilmaydi va
+  serverdan olinmaydi (kassir rus tilini tanlasa, admin ekrani o'zgarmaydi).
+- Yangilash: `cd /opt/smartseller/app && git pull` va
+  `sh /opt/smartseller/supabase/run.sh restart app`. Keyin bazadagi eski til
+  yozuvlarini o'chiring (biznes ma'lumotiga tegmaydi):
+
+```
+docker exec -i supabase-db psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < scripts/cleanup-erp119-language.sql
+```

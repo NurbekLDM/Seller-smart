@@ -116,6 +116,18 @@ const INNER_PATCHES = [
     find: "||before.databases.find(d=>d.id==='analytics').stores.workspaces.some(r=>r.value?.outbox?.length))throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');",
     replace: ")throw Error('Avval eski yuborish navbatini ZIP zaxiraga saqlab, mutaxassis bilan tekshiring.');"
   },
+  /* Russian froze the ERP. The theme module (SRTheme116) watches <html>
+     lang/data-language and repaints its button with innerHTML; in Russian
+     the language module watches <body>, and every refresh() wrote lang and
+     data-language again even when unchanged — an attribute write is a
+     mutation even with the same value — so: refresh → lang → theme paint
+     → innerHTML → refresh … without end (3000+ writes, page frozen).
+     Written only when the value differs, the loop stops. */
+  {
+    name: 'i18n-lang-guard',
+    find: "      document.documentElement.lang = currentLocale;\n      document.documentElement.setAttribute('data-language', currentLocale);\n      document.title = translate(originalTitle);",
+    replace: "      if (document.documentElement.lang !== currentLocale) document.documentElement.lang = currentLocale;\n      if (document.documentElement.getAttribute('data-language') !== currentLocale) document.documentElement.setAttribute('data-language', currentLocale);\n      const title108 = translate(originalTitle);\n      if (document.title !== title108) document.title = title108;"
+  },
   {
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",

@@ -294,7 +294,15 @@
      stay on the server untouched; this page neither downloads, stores nor
      writes them. */
   const SERVER_ONLY = new Set(['srerp_analytics_parent_state']);
-  const staffSkips = (key) => SERVER_ONLY.has(key) || (!wsOwner && (withheld.has(key) || key.startsWith('idb:')));
+  /* The interface language is this device's own setting, not workspace
+     data (the old page did the same: public/assets/erp-page.js
+     DEVICE_PREFERENCE): a cashier who chose Russian must not switch the
+     owner's screen. It stays in this browser: never sent, never taken from
+     the server (older copies there are ignored), kept when the ERP is
+     loaded from the server, and left out of server restores. */
+  const DEVICE_PREFERENCE = /^srerp_interface_language_v\d+$/;
+  const deviceOnly = (key) => DEVICE_PREFERENCE.test(key);
+  const staffSkips = (key) => SERVER_ONLY.has(key) || deviceOnly(key) || (!wsOwner && (withheld.has(key) || key.startsWith('idb:')));
   let lastToken = '';
   const remoteNewer = new Set();
   let owner = false;         // this tab holds the ERP's single-writer lock
@@ -430,7 +438,7 @@
       const shown = [];
       for (const r of rows || []) {
         if (r.withheld) withheld.add(r.key);
-        else if (!SERVER_ONLY.has(r.key)) shown.push(r);
+        else if (!SERVER_ONLY.has(r.key) && !deviceOnly(r.key)) shown.push(r);
       }
       return shown;
     }
@@ -438,7 +446,7 @@
     for (let from = 0; ; from += 200) {
       const { data, error } = await client.from('erp119_kv').select('key,value,revision').not('key', 'in', '(' + [...SERVER_ONLY].join(',') + ')').order('key').range(from, from + 199);
       if (error) throw Object.assign(new Error(error.message), { code: error.code });
-      rows.push(...data);
+      rows.push(...data.filter((r) => !deviceOnly(r.key)));
       if (data.length < 200) break;
     }
     return rows;
@@ -453,6 +461,12 @@
     for (const r of rows) {
       if (r.key.startsWith('idb:')) dbs[r.key.slice(4)] = r.value;
       else if (T.keyAllowed(r.key)) storage[r.key] = r.value;
+    }
+    // This device's own settings stay as they are.
+    for (const k of lsKeys()) {
+      if (!deviceOnly(k)) continue;
+      const v = lsGet(k);
+      if (typeof v === 'string') storage[k] = v;
     }
     const databases = [];
     for (const s of T.registry) {
@@ -1144,7 +1158,7 @@
   async function restoreEntries(snapshot) {
     const entries = [];
     for (const [key, value] of Object.entries(snapshot?.storage || {})) {
-      if (typeof value === 'string' && T.keyAllowed(key)) entries.push({ key, value });
+      if (typeof value === 'string' && T.keyAllowed(key) && !deviceOnly(key)) entries.push({ key, value });
     }
     for (const d of snapshot?.databases || []) {
       const id = IDB_SYNC[d.name] || (Object.values(IDB_SYNC).includes(d.id) ? d.id : null);
