@@ -105,8 +105,8 @@ Qanday ishlaydi (batafsil: `erp119/sync.js`, `server/erp119.mjs`):
 - Yozish: o'zgargan kalit ~1 soniyada serverga ketadi. Internet yo'q bo'lsa navbatda
   turadi (sahifa yopilsa ham), internet qaytganda o'zi yuboriladi.
 - Ikki qurilma bir ro'yxatni o'zgartirsa (masalan, ikkalasi mahsulot qo'shsa), yozuvlar
-  `id` bo'yicha birlashtiriladi. Bir yozuvni ikkalasi o'zgartirsa, oxirgi yuborgan
-  qurilmaniki qoladi; eski qiymat `erp119_kv_history` da saqlanadi (har kalitga 10 ta).
+  `id` bo'yicha birlashtiriladi. Bir yozuvni ikkalasi o'zgartirsa, maydonma-maydon
+  birlashadi; bitta maydonni ikkalasi o'zgartirsa, oxirgi yuborgan qurilmaniki qoladi; eski qiymat `erp119_kv_history` da saqlanadi (har kalitga 10 ta).
 - Pastki chap burchakdagi belgi holatni ko'rsatadi: "Serverda saqlangan",
   "Yuborilmoqda", "Internet yo'q — navbatda: N", yoki "Boshqa qurilmada o'zgarish bor —
   yangilash". Uni bossangiz: hozir yuborish, serverdan qayta yuklash, chiqish.
@@ -271,3 +271,19 @@ Yangilash: `git pull` va `sh /opt/smartseller/supabase/run.sh restart app`. Migr
 Yangilash: `cd /opt/smartseller/app && git pull` va
 `sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.
 Ochiq turgan ERP oynalarini bir marta yangilash kerak (yangi kod yuklanishi uchun).
+
+## Faqat o'zgargan yozuvlar yuboriladi (2026-12-05)
+
+- Ilgari bitta sotuv butun `srerp_products` ni (yuzlab KB) yuklab-yuborardi. Endi
+  ikki tomonga ham faqat o'zgargan yozuvlar ketadi: `POST /api/erp119/patch` va
+  `GET /api/erp119/changes` (ega ham, xodim ham app server orqali). Mahalliy sinovda
+  120 KB ro'yxatda bitta mahsulot — ~0.4 KB.
+- Ikki qurilma bitta yozuvni o'zgartirsa (masalan, admin narxni, kassir qoldiqni) —
+  maydonma-maydon birlashtiriladi, ikkalasi ham saqlanadi.
+- Eski kodli ochiq oyna buzilmaydi (eski yo'llar qolgan); server yangi yo'lni bilmasa
+  (404), yangi kod eski yo'lga qaytadi.
+- App server egasi ma'lumotini ham xotirada ushlaydi (oxirgi 3 ta eski qiymat bilan) —
+  xotira biroz oshadi.
+
+Yangilash: `cd /opt/smartseller/app && git pull` va
+`sh /opt/smartseller/supabase/run.sh restart app`. Migratsiya kerak emas.

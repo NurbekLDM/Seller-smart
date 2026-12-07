@@ -35,9 +35,10 @@
 
   /* Three-way merge of two edits of one key. Values are the strings the ERP
      stored. Lists of records with an "id" are merged record by record:
-     a record only one side changed takes that side's version, a record both
-     sides changed takes this device's version, and additions and deletions
-     from both sides are kept. Anything else: this device wins (the server
+     a record only one side changed takes that side's version; a record both
+     sides changed is merged field by field (a field only one side changed
+     takes that side's value; a field both changed takes this device's), and
+     additions and deletions from both sides are kept. Anything else: this device wins (the server
      keeps the overwritten value in erp119_kv_history). Without a base
      (offline edit from before a reload) deletions cannot be told from
      additions, so both sides' records are kept. */
@@ -59,6 +60,20 @@
     return map;
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  // One record both sides changed: field by field, as merge3 does records.
+  function mergeRecord(b, m, t) {
+    if (!plain(b) || !plain(m) || !plain(t)) return m;
+    const out = {};
+    const keys = [...Object.keys(t), ...Object.keys(m).filter((k) => !has(t, k))];
+    for (const k of keys) {
+      const mineSame = has(m, k) === has(b, k) && (!has(m, k) || same(m[k], b[k]));
+      const src = mineSame ? t : m;
+      if (has(src, k)) out[k] = src[k];
+    }
+    return out;
+  }
 
   function merge3(baseText, mineText, theirsText) {
     if (theirsText == null) return mineText;
@@ -74,7 +89,7 @@
     for (const [k, t] of theirs) {
       const m = mine.get(k);
       const b = base && base.get(k);
-      if (m !== undefined) out.push(b !== undefined && same(m, b) ? t : m);
+      if (m !== undefined) out.push(b === undefined ? m : same(m, b) ? t : same(t, b) ? m : mergeRecord(b, m, t));
       else if (!base || b === undefined) out.push(t);          // new on the server
       else if (!same(t, b)) out.push(t);                        // deleted here, changed there: keep
     }
@@ -87,7 +102,104 @@
     return JSON.stringify(out);
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = { merge3 };
+  /* ----------------------------------------------- record-level patches --
+
+     A list of records with ids (products, cells, sales…) travels as only
+     the records that changed: { set: [{ r, a? }], del: [[id, hash]] }.
+       r  a record that is new or changed (whole record);
+       a  for a new record: the id of the record before it (null: first);
+       del  an id removed, with the hash of the record as it was — applied
+            on a newer copy, a record the other side has changed since is
+            kept (the same rule as merge3).
+     Applied on the copy it was made from, it gives the new value byte for
+     byte; makePatch checks that, and sends the whole value instead when
+     the list was re-ordered, is not a record list, or the patch would not
+     be much smaller. hashText is a check sum of a whole value, so the
+     receiver can tell its result is exactly the sender's (else it asks
+     for the whole value). The app server uses the same code
+     (server/kv119.mjs). */
+  function hashText(text) {
+    let a = 0x811c9dc5, b = 5381;
+    const s = String(text);
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, 0x01000193);
+      b = (Math.imul(b, 33) + c) | 0;
+    }
+    return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0') + ':' + s.length;
+  }
+  const rid = (id) => typeof id + ':' + id;
+  const recHash = (rec) => hashText(JSON.stringify(rec));
+
+  // baseText (optional): the value the patch was made from, when the
+  // current one is newer: a record both sides changed is then merged field
+  // by field instead of replaced.
+  function applyPatch(currentText, patch, baseText) {
+    if (!patch || typeof patch !== 'object') return null;
+    if ('full' in patch) return patch.full == null ? null : String(patch.full);
+    const list = parse(currentText);
+    const cur = currentText == null ? [] : (recordList(list) ? list.slice() : null);
+    if (!cur) return null;
+    const index = () => new Map(cur.map((x, i) => [rid(x.id), i]));
+    let at = index();
+    const base = baseText == null ? null : recordList(parse(baseText));
+    for (const [id, h] of patch.del || []) {
+      const i = at.get(rid(id));
+      if (i === undefined) continue;
+      if (h != null && recHash(cur[i]) !== h) continue;            // changed there since: keep
+      cur.splice(i, 1);
+      at = index();
+    }
+    for (const item of patch.set || []) {
+      const rec = item && item.r;
+      if (!rec || typeof rec !== 'object' || rec.id == null) return null;
+      const i = at.get(rid(rec.id));
+      if (i !== undefined) {
+        const b = base && base.get(rid(rec.id));
+        cur[i] = b && !same(cur[i], b) ? mergeRecord(b, rec, cur[i]) : rec;
+        continue;
+      }
+      if (!('a' in item)) { cur.push(rec); at.set(rid(rec.id), cur.length - 1); continue; }   // deleted there, changed here: keep
+      let pos = 0;
+      if (item.a != null) {
+        const j = at.get(rid(item.a));
+        pos = j === undefined ? cur.length : j + 1;
+      }
+      cur.splice(pos, 0, rec);
+      at = index();
+    }
+    return JSON.stringify(cur);
+  }
+
+  function makePatch(baseText, nextText) {
+    const full = { full: nextText == null ? null : nextText };
+    if (baseText == null || nextText == null || baseText === nextText) return baseText === nextText ? { set: [], del: [] } : full;
+    const baseList = parse(baseText), nextList = parse(nextText);
+    const base = recordList(baseList), next = recordList(nextList);
+    if (!base || !next) return full;
+    const del = [];
+    for (const [k, rec] of base) if (!next.has(k)) del.push([rec.id, recHash(rec)]);
+    // The records both have must keep their order; else send it whole.
+    const common = nextList.filter((x) => base.has(rid(x.id))).map((x) => rid(x.id));
+    let p = 0;
+    for (const x of baseList) if (next.has(rid(x.id))) { if (common[p] !== rid(x.id)) return full; p++; }
+    const set = [];
+    let prev = null;
+    for (const rec of nextList) {
+      const b = base.get(rid(rec.id));
+      if (!b) set.push({ r: rec, a: prev });
+      else if (JSON.stringify(b) !== JSON.stringify(rec)) set.push({ r: rec });
+      prev = rec.id;
+    }
+    const patch = { set, del };
+    if (JSON.stringify(patch).length > nextText.length * 0.6) return full;
+    if (applyPatch(baseText, patch) !== nextText) return full;
+    return patch;
+  }
+
+  const patchSize = (patch) => JSON.stringify(patch).length;
+
+  if (typeof module === 'object' && module.exports) module.exports = { merge3, makePatch, applyPatch, hashText, patchSize };
   if (!root || !root.document) return;
 
   /* ------------------------------------------------------------ set-up -- */
@@ -416,23 +528,51 @@
         if (k && k.sig !== undefined && k.sig === sig) { pending.delete(key); continue; }
         if (!k && sig == null) { pending.delete(key); continue; }
         sigs.set(key, sig);
-        entries.push({ key, value, base: k ? k.rev : null });
-        bytes += (value ? value.length : 0) + key.length;
+        // A record list goes as the records that changed since the value
+        // the server and this device last agreed on.
+        const patch = key.startsWith('idb:') ? null
+          : (k && k.rev != null && typeof k.value === 'string' ? makePatch(k.value, value) : { full: value });
+        entries.push({ key, value, base: k ? k.rev : null, patch });
+        bytes += (patch ? patchSize(patch) : (value ? value.length : 0)) + key.length;
         if (bytes > BATCH_BYTES || entries.length >= 200) break;
       }
       saveState();
       if (!entries.length) return;
       const sent = new Map(entries.map((e) => [e.key, e]));
-      const results = wsOwner
-        ? await rpc('erp119_put', { p_entries: entries, p_device: DEVICE, p_epoch: epoch })
-        : await api('/api/erp119/put', { method: 'POST', body: JSON.stringify({ entries, device: DEVICE, epoch }) });
-      for (const r of results || []) {
+      const dbEntries = entries.filter((e) => e.key.startsWith('idb:')).map(({ key, value, base }) => ({ key, value, base }));
+      const recEntries = entries.filter((e) => !e.key.startsWith('idb:'));
+      const results = [];
+      if (dbEntries.length) results.push(...(await rpc('erp119_put', { p_entries: dbEntries, p_device: DEVICE, p_epoch: epoch }) || []));
+      if (recEntries.length) results.push(...(await sendEntries(recEntries) || []));
+      for (const r of results) {
         const e = sent.get(r.key);
         if (!e) continue;
         if (r.status === 'ok') {
-          known.set(r.key, { rev: r.revision, value: e.value, sig: sigs.get(r.key) });
-          // Changed again while the request was out? Keep it queued.
-          if ((await localValue(r.key)).sig === sigs.get(r.key)) pending.delete(r.key);
+          const isDb = r.key.startsWith('idb:');
+          // Merged on the server with another device's edit: the result
+          // comes back as a patch of what was sent (or whole).
+          let agreed = e.value;
+          if (!isDb && (r.patch || r.value !== undefined)) {
+            agreed = r.patch ? applyPatch(e.value, r.patch) : r.value;
+            if (r.patch && (agreed == null || hashText(agreed) !== r.sum)) agreed = await fetchWhole(r.key);
+          }
+          if (agreed === undefined) {
+            // Result not known here: the next write goes whole and merges.
+            known.set(r.key, { rev: r.revision, value: undefined, sig: undefined });
+            remoteNewer.delete(r.key);
+            continue;
+          }
+          known.set(r.key, { rev: r.revision, value: isDb ? undefined : agreed, sig: isDb ? sigs.get(r.key) : agreed });
+          const now = (await localValue(r.key)).sig;
+          if (now === sigs.get(r.key)) {
+            if (!isDb && agreed !== e.value && agreed != null) writeLocal(r.key, agreed);
+            pending.delete(r.key);
+          } else if (!isDb && agreed !== e.value && agreed != null) {
+            // Changed here again while the request was out: keep that edit
+            // and the other device's records; it stays queued.
+            const merged = merge3(e.value, now, agreed);
+            if (merged != null && merged !== now) writeLocal(r.key, merged);
+          }
           remoteNewer.delete(r.key);
         } else if (r.status === 'conflict') {
           await resolveConflict(r, e);
@@ -444,6 +584,32 @@
       }
       saveState();
     }
+  }
+
+  // An app server older than the record-level routes: whole values.
+  let patchApi = true;
+
+  async function sendEntries(entries) {
+    if (patchApi) {
+      try {
+        return await api('/api/erp119/patch', { method: 'POST', body: JSON.stringify({ entries: entries.map((e) => ({ key: e.key, base: e.base, patch: e.patch })), device: DEVICE, epoch }) });
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        patchApi = false;
+      }
+    }
+    const plain = entries.map(({ key, value, base }) => ({ key, value, base }));
+    return wsOwner
+      ? rpc('erp119_put', { p_entries: plain, p_device: DEVICE, p_epoch: epoch })
+      : api('/api/erp119/put', { method: 'POST', body: JSON.stringify({ entries: plain, device: DEVICE, epoch }) });
+  }
+
+  // Writes a value the server agreed on into this device's copy.
+  function writeLocal(key, value) {
+    if (applyRemote([[key, value]])) { queueUi([key]); return; }
+    T.assertWritable();
+    root.localStorage.setItem(key, value);   // through the ERP's gate
+    remoteNewer.add(key);
   }
 
   async function resolveConflict(r, sentEntry) {
@@ -460,12 +626,7 @@
     if (!key.startsWith('idb:') && merged !== sentEntry.value && merged != null) {
       // The other side's records go into this device's copy now; the merged
       // value stays queued and is sent on top of the server's revision.
-      if (applyRemote([[key, merged]])) queueUi([key]);
-      else {
-        T.assertWritable();
-        root.localStorage.setItem(key, merged);   // through the ERP's gate
-        remoteNewer.add(key);
-      }
+      writeLocal(key, merged);
     }
     if (merged === theirs) pending.delete(key);
     else pending.add(key);
@@ -534,6 +695,60 @@
     incomingTimer = root.setTimeout(() => { incomingTimer = null; pullIncoming(); }, delay);
   }
 
+  /* What changed in these keys since this device's copy: the app server
+     answers with a record-level patch of the value this account holds
+     (checked against its sum) or the whole value. */
+  async function fetchChanges(keys) {
+    if (!patchApi) return fetchKeys(keys);
+    const rows = [];
+    const ask = async (list) => {
+      try {
+        return await api('/api/erp119/changes?q=' + encodeURIComponent(JSON.stringify(list)));
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        patchApi = false;
+        return null;
+      }
+    };
+    for (let i = 0; i < keys.length; i += 100) {
+      const part = keys.slice(i, i + 100);
+      const r = await ask(part.map((key) => {
+        const k = known.get(key);
+        return { key, base: k && k.rev != null && typeof k.value === 'string' ? Number(k.rev) : null };
+      }));
+      if (!r) return fetchKeys(keys);
+      const again = [];
+      const take = (x) => {
+        if (x.withheld) { if (!wsOwner) withheld.add(x.key); return; }
+        if (x.same) return;
+        if (x.patch) {
+          const base = known.get(x.key)?.value;
+          const v = typeof base === 'string' ? applyPatch(base, x.patch) : null;
+          if (v != null && hashText(v) === x.sum) rows.push({ key: x.key, revision: x.revision, value: v });
+          else again.push(x.key);
+          return;
+        }
+        rows.push({ key: x.key, revision: x.revision, value: x.value });
+      };
+      for (const x of r.rows || []) take(x);
+      if (again.length) {
+        const whole = await ask(again.map((key) => ({ key, base: null })));
+        if (!whole) return fetchKeys(keys);
+        for (const x of whole.rows || []) if (!x.patch) take(x);
+      }
+    }
+    return rows;
+  }
+
+  // The whole current value of one key (undefined: could not be fetched).
+  async function fetchWhole(key) {
+    try {
+      const r = await api('/api/erp119/changes?q=' + encodeURIComponent(JSON.stringify([{ key, base: null }])));
+      const x = (r.rows || [])[0];
+      return x && !x.withheld && !x.patch ? x.value : undefined;
+    } catch (_) { return undefined; }
+  }
+
   async function fetchKeys(keys) {
     const rows = [];
     for (let i = 0; i < keys.length; i += 100) {
@@ -573,7 +788,7 @@
     if (!keys.length) return;
     pulling = true;
     try {
-      const rows = await fetchKeys(keys);
+      const rows = await fetchChanges(keys);
       const apply = [];
       for (const r of rows) {
         if (staffSkips(r.key) || r.key.startsWith('idb:') || !T.keyAllowed(r.key) || typeof r.value !== 'string') continue;

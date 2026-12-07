@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // sync.js is a browser script; load it the way a CommonJS host would.
 const mod = { exports: {} };
 new Function('module', readFileSync(root + 'erp119/sync.js', 'utf8'))(mod);
-const { merge3 } = mod.exports;
+const { merge3, applyPatch, makePatch } = mod.exports;
 
 const J = JSON.stringify;
 const P = JSON.parse;
@@ -35,6 +35,23 @@ assert.equal(m.find((r) => r.id === 1).n, 'X');
 // Same record edited on both sides: this device wins.
 m = P(merge3(base, J([{ id: 1, n: 'M' }, { id: 2, n: 'b' }, { id: 3, n: 'c' }]), J([{ id: 1, n: 'T' }, { id: 2, n: 'b' }, { id: 3, n: 'c' }])));
 assert.equal(m[0].n, 'M');
+// Same record, different fields on each side: both fields kept.
+m = P(merge3(J([{ id: 1, qty: 5, price: 10, n: 'a' }]), J([{ id: 1, qty: 4, price: 10, n: 'a' }]), J([{ id: 1, qty: 5, price: 12, n: 'a', tag: 'x' }])));
+assert.deepEqual(m, [{ id: 1, qty: 4, price: 12, n: 'a', tag: 'x' }]);
+// A field removed on one side and untouched on the other stays removed.
+m = P(merge3(J([{ id: 1, a: 1, b: 2 }]), J([{ id: 1, a: 9, b: 2 }]), J([{ id: 1, a: 1 }])));
+assert.deepEqual(m, [{ id: 1, a: 9 }]);
+// applyPatch on a newer copy, given the base: fields merged the same way.
+{
+  const n = 'x'.repeat(300), more = Array.from({ length: 5 }, (_, i) => ({ id: 10 + i, n }));
+  const b0 = J([{ id: 1, qty: 5, price: 10 }, ...more]);
+  const mine = J([{ id: 1, qty: 4, price: 10 }, ...more]);
+  const cur = J([{ id: 1, qty: 5, price: 12 }, ...more]);
+  const p = makePatch(b0, mine);
+  assert.ok(!('full' in p));
+  assert.deepEqual(P(applyPatch(cur, p, b0))[0], { id: 1, qty: 4, price: 12 });
+  assert.deepEqual(P(applyPatch(cur, p))[0], { id: 1, qty: 4, price: 10 }, 'without a base: whole record');
+}
 // No base (offline edit across a reload): union.
 m = P(merge3(null, J([{ id: 1 }, { id: 4 }]), J([{ id: 1 }, { id: 5 }])));
 assert.deepEqual(m.map((r) => r.id).sort(), [1, 4, 5]);

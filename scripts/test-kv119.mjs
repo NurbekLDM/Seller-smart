@@ -8,7 +8,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { createKv119 } from '../server/kv119.mjs';
+
+// The record-level patch code the browser adapter and the server share.
+const syncMod = { exports: {} };
+new Function('module', readFileSync(fileURLToPath(new URL('../erp119/sync.js', import.meta.url)), 'utf8'))(syncMod);
+const { makePatch, applyPatch, hashText } = syncMod.exports;
 
 const VENDOR = fileURLToPath(new URL('../releases/sellersmart-erp-119.3/SellerSmart_ERP_119_3.html', import.meta.url));
 const WS = '11111111-1111-1111-1111-111111111111';
@@ -23,9 +29,10 @@ const db = {
   kv: new Map(),        // key -> { value, revision }
   head: new Map(),      // key -> { revision, deleted }
   erpAllowed: true,
+  hist: [],             // { key, value, revision } — erp119_kv_history
   calls: []
 };
-function seed(key, value) { db.rev += 1; db.kv.set(key, { value, revision: db.rev }); db.head.set(key, { revision: db.rev, deleted: false }); }
+function seed(key, value) { const cur = db.kv.get(key); if (cur) db.hist.push({ key, value: cur.value, revision: cur.revision }); db.rev += 1; db.kv.set(key, { value, revision: db.rev }); db.head.set(key, { revision: db.rev, deleted: false }); }
 
 const users = {
   'tok-owner': { id: WS, email: 'owner@example.com', profile: { id: WS, workspace_owner: null, active: true, expires_at: null } },
@@ -47,6 +54,7 @@ function putStaff({ p_ws, p_user, p_entries, p_epoch }) {
       continue;
     }
     if (cur && cur.value === e.value) { out.push({ key: e.key, status: 'ok', revision: curRev }); continue; }
+    if (cur) db.hist.push({ key: e.key, value: cur.value, revision: cur.revision });
     db.rev += 1;
     db.kv.set(e.key, { value: e.value, revision: db.rev });
     db.head.set(e.key, { revision: db.rev, deleted: false });
@@ -54,6 +62,8 @@ function putStaff({ p_ws, p_user, p_entries, p_epoch }) {
   }
   return [200, out];
 }
+// erp119_put for the owner: the same write, as the owner.
+const putOwner = (b) => putStaff({ ...b, p_ws: WS, p_user: STAFF });
 
 function inList(text) {
   const m = /^\((.*)\)$/.exec(text || '');
@@ -77,7 +87,15 @@ const fake = createServer(async (req, res) => {
     const u = users[String(req.headers.authorization || '').slice(7)];
     return u ? reply(200, { id: u.id, email: u.email }) : reply(401, { message: 'bad jwt' });
   }
+  if (p === '/rest/v1/rpc/erp119_put' && req.headers.apikey === 'anon') {
+    if (req.headers.authorization !== 'Bearer tok-owner') return reply(401, { message: 'bad jwt' });
+    const [s, d] = putOwner(body); return reply(s, d);
+  }
   if (req.headers.apikey !== 'service') return reply(401, { message: 'service key expected' });
+  if (p === '/rest/v1/erp119_kv_history') {
+    const key = decodeURIComponent(url.searchParams.get('key').slice(3)), rev = Number(url.searchParams.get('revision').slice(3));
+    return reply(200, db.hist.filter((h) => h.key === key && h.revision === rev).slice(-1).map((h) => ({ value: h.value })));
+  }
   if (p === '/rest/v1/profiles') {
     const id = url.searchParams.get('id').slice(3);
     return reply(200, Object.values(users).filter((u) => u.id === id).map((u) => u.profile));
@@ -208,6 +226,103 @@ try {
     assert.equal(row(some, 'srerp_ai_hub_v99').withheld, true);
     assert.equal((await call('/pull?keys=nope', 'tok-ali')).status, 400);
     assert.equal((await call('/pull?keys=' + encodeURIComponent(JSON.stringify([1])), 'tok-ali')).status, 400);
+  });
+
+  const changes = (tok, q) => call('/changes?q=' + encodeURIComponent(JSON.stringify(q)), tok);
+  const patchCall = (tok, entries) => call('/patch', tok, { entries, device: 'test', epoch: 0 });
+
+  await check('changes: an employee gets a record-level patch of their own view', async () => {
+    // Real records are a few hundred bytes; a patch only pays off then.
+    seed('srerp_products', JSON.stringify(JSON.parse(db.kv.get('srerp_products').value).map((p) => ({ ...p, note: 'x'.repeat(400) }))));
+    const before = await call('/pull', 'tok-ali');
+    const oldRow = row(before, 'srerp_products');
+    const list = JSON.parse(db.kv.get('srerp_products').value);
+    list.find((p) => p.id === 'p3').qty = 42;                       // owner edits a record in A
+    list.find((p) => p.id === 'p4').qty = 77;                       // and one in B (hidden from ali)
+    seed('srerp_products', JSON.stringify(list));
+    const out = await changes('tok-ali', [{ key: 'srerp_products', base: oldRow.revision }]);
+    const r = out.data.rows[0];
+    assert.ok(r.patch && !('full' in r.patch), 'a patch, not the whole list');
+    assert.equal(r.patch.set.length, 1, 'only the record ali sees changed');
+    const now = applyPatch(oldRow.value, r.patch);
+    assert.equal(hashText(now), r.sum);
+    assert.deepEqual(JSON.parse(now).map((p) => p.id + ':' + p.qty), ['p1:' + JSON.parse(oldRow.value)[0].qty, 'p3:42']);
+    const same = await changes('tok-ali', [{ key: 'srerp_products', base: r.revision }]);
+    assert.equal(same.data.rows[0].same, true);
+    assert.equal((await changes('tok-ali', [{ key: 'srerp_ai_hub_v99', base: null }])).data.rows[0].withheld, true);
+  });
+
+  await check('changes: the owner gets a patch of the whole value', async () => {
+    const h = db.hist.filter((x) => x.key === 'srerp_products').slice(-1)[0];
+    const out = await changes('tok-owner', [{ key: 'srerp_products', base: h.revision }]);
+    const r = out.data.rows[0];
+    assert.ok(r.patch, 'patch');
+    assert.equal(applyPatch(h.value, r.patch), db.kv.get('srerp_products').value);
+  });
+
+  await check('patch: an employee sends one record; the other warehouse stays on the server', async () => {
+    const mine0 = row(await call('/pull', 'tok-ali'), 'srerp_products');
+    const mine = JSON.parse(mine0.value);
+    mine.find((p) => p.id === 'p1').qty -= 1;
+    const p = makePatch(mine0.value, JSON.stringify(mine));
+    const out = await patchCall('tok-ali', [{ key: 'srerp_products', base: mine0.revision, patch: p }]);
+    assert.equal(out.data[0].status, 'ok');
+    assert.equal(out.data[0].patch, undefined, 'nothing to merge');
+    const server = JSON.parse(db.kv.get('srerp_products').value);
+    assert.equal(server.find((x) => x.id === 'p1').qty, mine.find((x) => x.id === 'p1').qty);
+    assert.equal(server.find((x) => x.id === 'p4').qty, 77, 'B kept');
+  });
+
+  await check('patch on an old base: merged on the server, the merge comes back as a patch', async () => {
+    const mine0 = row(await call('/pull', 'tok-ali'), 'srerp_products');
+    const list = JSON.parse(db.kv.get('srerp_products').value);
+    list.find((p) => p.id === 'p3').qty = 5;                        // owner, meanwhile
+    seed('srerp_products', JSON.stringify(list));
+    const mine = JSON.parse(mine0.value);
+    mine.find((p) => p.id === 'p1').qty = 1;                        // ali, from the older copy
+    const sent = JSON.stringify(mine);
+    const out = await patchCall('tok-ali', [{ key: 'srerp_products', base: mine0.revision, patch: makePatch(mine0.value, sent) }]);
+    const r = out.data[0];
+    assert.equal(r.status, 'ok');
+    const result = r.patch ? applyPatch(sent, r.patch) : r.value;
+    if (r.patch) assert.equal(hashText(result), r.sum);
+    assert.deepEqual(JSON.parse(result).map((p) => p.id + ':' + p.qty), ['p1:1', 'p3:5'], 'both edits kept');
+    const server = JSON.parse(db.kv.get('srerp_products').value);
+    assert.deepEqual(server.map((p) => p.id + ':' + p.qty).sort(), ['p1:1', 'p2:4', 'p3:5', 'p4:77']);
+  });
+
+  await check('patch on an old base, same record changed on both sides: merged field by field', async () => {
+    const mine0 = row(await call('/pull', 'tok-ali'), 'srerp_products');
+    const list = JSON.parse(db.kv.get('srerp_products').value);
+    list.find((p) => p.id === 'p3').price = 999;                    // owner changes the price
+    seed('srerp_products', JSON.stringify(list));
+    const mine = JSON.parse(mine0.value);
+    mine.find((p) => p.id === 'p3').qty -= 2;                       // ali sells from the older copy
+    const sent = JSON.stringify(mine);
+    const out = await patchCall('tok-ali', [{ key: 'srerp_products', base: mine0.revision, patch: makePatch(mine0.value, sent) }]);
+    assert.equal(out.data[0].status, 'ok');
+    const server = JSON.parse(db.kv.get('srerp_products').value).find((p) => p.id === 'p3');
+    assert.equal(server.price, 999, 'the owner’s price kept');
+    assert.equal(server.qty, 3, 'ali’s sale kept');
+  });
+
+  await check('patch touching the other warehouse: forbidden', async () => {
+    const mine0 = row(await call('/pull', 'tok-ali'), 'srerp_products');
+    const mine = JSON.parse(mine0.value);
+    mine.push({ id: 'p9', sku: 'S9', warehouse: 'B', qty: 1 });
+    const out = await patchCall('tok-ali', [{ key: 'srerp_products', base: mine0.revision, patch: makePatch(mine0.value, JSON.stringify(mine)) }]);
+    assert.equal(out.data[0].status, 'forbidden');
+    assert.ok(!db.kv.get('srerp_products').value.includes('p9'));
+  });
+
+  await check('patch by the owner: written with the owner session', async () => {
+    const cur = db.kv.get('srerp_products');
+    const list = JSON.parse(cur.value);
+    list.push({ id: 'p5', sku: 'S5', warehouse: 'A', qty: 3 });
+    const out = await patchCall('tok-owner', [{ key: 'srerp_products', base: cur.revision, patch: makePatch(cur.value, JSON.stringify(list)) }]);
+    assert.equal(out.data[0].status, 'ok');
+    assert.equal(db.kv.get('srerp_products').value, JSON.stringify(list));
+    assert.ok(db.calls.includes('POST /rest/v1/rpc/erp119_put'));
   });
 
   await check('a restore on the server (epoch) stops old writes', async () => {

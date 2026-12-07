@@ -100,4 +100,13 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 - Testlar: `test-kv119` (14, yangi `?keys=`), `test-erp119` (ilmoq), `test-scope119`, `test-merge` — PASS.
 - Mahalliy ikki qurilma sinovi (real `sync.js` + xotiradagi soxta Supabase, ikki origin): bo'sh turganda chip 25 s o'zgarmadi, put 0 — PASS; A mahsulot qo'shdi → B da reload'siz ekranda, B qaytarib yubormadi — PASS; A va B bir vaqtda `srerp_products` ni o'zgartirdi → 1 conflict, ikkala o'zgarish saqlandi, A/B/server bir xil — PASS; yozish paytida ekran chizilmadi, blur'dan keyin yangilandi — PASS; 500 mahsulot (813 KB) B ga yetdi — PASS.
 - NOT_RUN: xodim hisobi bilan haqiqiy server (`/api/erp119/pull?keys=`) brauzerda; production'da admin+xodim parallel ish.
-- Cheklov: kalit darajasida — bitta sotuv `srerp_products` ni butunlay (yuzlab KB) qayta yuklaydi; yozuv darajasidagi farq keyingi bosqich.
+- Cheklov: kalit darajasida — bitta sotuv `srerp_products` ni butunlay (yuzlab KB) qayta yuklaydi; yozuv darajasidagi farq keyingi bosqich. → 2026-12-05 da hal qilindi (pastda).
+
+## 2026-12-05 — Yozuv darajasidagi sinxron (faqat o'zgargan yozuvlar)
+
+- `erp119/sync.js`: `makePatch`/`applyPatch` (`{set,del}`, `del` yozuv xeshi bilan, nazorat summasi `hashText`; foyda bo'lmasa yoki tartib o'zgarsa — butun qiymat). Yuklash `POST /api/erp119/patch`, olish `GET /api/erp119/changes` (ega va xodim); 404 bo'lsa eski yo'l. IndexedDB kalitlari avvalgidek.
+- `server/kv119.mjs`: `/changes`, `/patch`; eski asos qiymati keshdan (3 ta) yoki `erp119_kv_history` dan; ega yozuvi egasining sessiyasi bilan `rpc/erp119_put`, xodim — `S.merge` → `erp119_put_staff`. Migratsiya yo'q.
+- Bir yozuvni ikki tomon o'zgartirsa — endi maydonma-maydon birlashtiriladi (`merge3` va eski asosli `applyPatch`); bitta maydonni ikkalasi o'zgartirsa — yuborgan qurilmaniki.
+- Testlar: `test-kv119` 21 (changes/patch, eski asosda birlashish, bitta yozuv maydonma-maydon, ega sessiyasi), `test-erp119` (maydon birlashuvi), `test-scope119` 20, `test-merge` — PASS.
+- Mahalliy ikki qurilma sinovi (ega 5301 + xodim "kassir" 5302; real ERP, real `sync.js` va `kv119`, Supabase soxta): 300 mahsulot (120 KB); ega 1 mahsulot qo'shdi → yuklash 361 B, xodimga 346 B, xodim ekranida, `cost` yashirin — PASS; xodim haqiqiy POS orqali sotdi → `srerp_products` patch 422 B, egada qoldiq 49, tannarx saqlandi, audit birlashdi — PASS; ega P2 narxini o'zgartirdi, xodim bir vaqtda P2 ni sotdi → narx ham, qoldiq ham saqlandi (ega/server/xodim bir xil) — PASS (o'zgartirishdan oldin narx yo'qolgan edi — FAIL, tuzatildi); 25 s bo'sh turganda chip o'zgarmadi — PASS; xodimda POS'dan tashqari `db_set` rad etildi — PASS.
+- NOT_RUN: haqiqiy Supabase/production'da admin+xodim parallel ish.
