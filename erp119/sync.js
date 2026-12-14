@@ -301,7 +301,11 @@
      the server (older copies there are ignored), kept when the ERP is
      loaded from the server, and left out of server restores. */
   const DEVICE_PREFERENCE = /^srerp_interface_language_v\d+$/;
-  const deviceOnly = (key) => DEVICE_PREFERENCE.test(key);
+  /* The return's recovery journal (storage101) describes this device's
+     own half-written return; on another device it would restore that
+     device's data to this one's old values. It stays here. */
+  const DEVICE_JOURNALS = new Set(['srerp_returns_recovery_v101']);
+  const deviceOnly = (key) => DEVICE_PREFERENCE.test(key) || DEVICE_JOURNALS.has(key);
   const staffSkips = (key) => SERVER_ONLY.has(key) || deviceOnly(key) || (!wsOwner && (withheld.has(key) || key.startsWith('idb:')));
   let lastToken = '';
   const remoteNewer = new Set();

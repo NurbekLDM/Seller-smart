@@ -25,6 +25,9 @@ const { merge3, applyPatch, makePatch } = mod.exports;
   assert.ok(re.test('srerp_interface_language_v23') && re.test('srerp_interface_language_v7'));
   assert.ok(!re.test('srerp_products') && !re.test('srerp_interface_language_v23x'));
   assert.ok(/staffSkips = \(key\) => SERVER_ONLY\.has\(key\) \|\| deviceOnly\(key\)/.test(src), 'never sent nor applied');
+  // The return's recovery journal stays on its device too.
+  assert.ok(src.includes("const DEVICE_JOURNALS = new Set(['srerp_returns_recovery_v101']);"));
+  assert.ok(src.includes('const deviceOnly = (key) => DEVICE_PREFERENCE.test(key) || DEVICE_JOURNALS.has(key);'));
 }
 
 const J = JSON.stringify;
@@ -115,6 +118,81 @@ assert.equal(innerPatched.split('window.sr119ApplyRemote=function(rows)').length
 assert.ok(innerPatched.includes('const storage70=window.emp70.takeSyncStorage();window.sr119ApplyRemote='), 'hook set right where the ERP hands out its sync storage');
 assert.ok(!innerPatched.includes("      document.documentElement.lang = currentLocale;\n      document.documentElement.setAttribute('data-language', currentLocale);"), 'language refresh no longer rewrites lang unconditionally');
 assert.ok(innerPatched.includes("if (document.documentElement.lang !== currentLocale) document.documentElement.lang = currentLocale;"), 'lang written only when it changes');
+// Returns: one window only, sales history opens the resolved receipt.
+assert.ok(innerPatched.includes("addEventListener('show.bs.modal', e=>{e.preventDefault();window.openReturnModal();});"), 'old return dialog is never shown');
+assert.ok(!innerPatched.includes("addEventListener('show.bs.modal', openReturnModal);"));
+assert.ok(innerPatched.includes("hit=E().return101('resolveSale',{saleId:id})") && !innerPatched.includes("new bootstrap.Modal(modal).show();const el=document.getElementById('retSaleSelect')"), 'sales history resolves the sale to its receipt');
+assert.ok(innerPatched.includes("const j={schema:101,v:2,id:plan.record?.id||uid(),status:'P',entries:entries.map(root.Return101Journal.pack)};"), 'return journal packed');
+
+// Return recovery journal (storage101): small, and recovers exactly.
+{
+  const at = innerPatched.indexOf('function sig101(');
+  const src = innerPatched.slice(at, innerPatched.indexOf('root.Return101Journal=', at));
+  const ls = new Map();
+  const journalKey = 'srerp_returns_recovery_v101';
+  const keys = new Set(['srerp_sales', 'srerp_receipts_v13', 'srerp_returns_audit_v101', 'srerp_products']);
+  const W = { recover: (fn) => fn() };
+  const get = { call: (_, k) => (ls.has(k) ? ls.get(k) : null) };
+  const set = { call: (_, k, v) => ls.set(k, v) };
+  const remove = { call: (_, k) => ls.delete(k) };
+  const J101 = new Function('keys', 'W', 'get', 'set', 'remove', 'journalKey', 'localStorage',
+    src + 'return {sig101,pack101,recover2};')(keys, W, get, set, remove, journalKey, {});
+  const sales = Array.from({ length: 2000 }, (_, i) => ({ id: 'S' + i, name: 'Mahsulot ' + i, qty: 2, receiptId: 'R' + i, lineId72: 'L' + i }));
+  const salesAfter = sales.map((s) => (s.id === 'S7' ? { ...s, returnedQty: 1 } : s)).concat([{ id: 'S-RET', isReturn72: true, qty: -1 }]);
+  const audit = [{ id: 'A1' }, { id: 'A2' }];
+  const auditAfter = [{ id: 'A3' }, ...audit];
+  const entries = [
+    { key: 'srerp_sales', before: J(sales), after: J(salesAfter) },
+    { key: 'srerp_returns_audit_v101', before: J(audit), after: J(auditAfter) },
+    { key: 'srerp_receipts_v13', before: null, after: J([{ id: 'R1' }]) },
+    { key: 'srerp_products', before: '[ {"id":"P1"} ]', after: J([{ id: 'P1', qty: 3 }]) }
+  ];
+  // A product with a big image whose stock moved: only the stock field kept.
+  const img = 'data:image/png;base64,' + 'A'.repeat(300000);
+  const prods = [{ id: 'P1', name: 'Choynak', qty: 9, image: img, tags: ['a'] }, { id: 'P2', qty: 1, image: img }];
+  const prodsAfter = [{ qty: 10, id: 'P1', name: 'Choynak', image: img, extra: 1 }, prods[1]];
+  entries.push({ key: 'srerp_cells', before: J(prods), after: J(prodsAfter) });
+  keys.add('srerp_cells');
+  const packed = entries.map(J101.pack101);
+  assert.equal(packed[0].patch.off, 0, 'sales: rows appended at the end');
+  assert.deepEqual(packed[0].patch.set.map((x) => x[0]), [7], 'sales: only the changed row kept');
+  assert.deepEqual(packed[0].patch.set[0][2], {}, 'sales: the row only gained returnedQty; no old field to keep');
+  assert.ok(J(packed[4]).length < 500, 'product with an image: journal holds no image (' + J(packed[4]).length + ' chars)');
+  assert.deepEqual(packed[4].patch.set[0][2], { qty: 9, tags: ['a'] }, 'changed and removed fields kept, key order kept');
+  assert.equal(packed[1].patch.off, 1, 'audit: new event in front');
+  assert.equal(packed[1].patch.set.length, 0);
+  assert.equal(packed[2].before, null, 'absent key: removed on recovery');
+  assert.equal(packed[3].before, '[ {"id":"P1"} ]', 'not rebuildable byte for byte: full old value kept');
+  const full = J({ schema: 101, id: 'x', status: 'P', entries });
+  const small = J({ schema: 101, v: 2, id: 'x', status: 'P', entries: packed });
+  assert.ok(small.length * 20 < full.length, `journal much smaller (${small.length} vs ${full.length})`);
+
+  // Crash after some keys were written: everything goes back to before.
+  const load = (which) => { ls.clear(); for (const x of entries) if (x[which] != null) ls.set(x.key, x[which]); };
+  load('before'); ls.set('srerp_sales', entries[0].after); ls.set('srerp_receipts_v13', entries[2].after);
+  ls.set(journalKey, small);
+  J101.recover2(P(small));
+  assert.equal(ls.get('srerp_sales'), entries[0].before, 'sales rebuilt exactly');
+  assert.equal(ls.get('srerp_returns_audit_v101'), entries[1].before);
+  assert.ok(!ls.has('srerp_receipts_v13'), 'key that did not exist is removed again');
+  assert.equal(ls.get('srerp_products'), entries[3].before);
+  assert.equal(ls.get('srerp_cells'), entries[4].before, 'record rebuilt field by field, byte for byte');
+  assert.ok(!ls.has(journalKey), 'journal removed');
+
+  // All written: rolled back too (status P = not finished).
+  load('after'); ls.set(journalKey, small); J101.recover2(P(small));
+  assert.equal(ls.get('srerp_sales'), entries[0].before);
+  // Finished (C): nothing restored.
+  load('after'); ls.set(journalKey, J({ ...P(small), status: 'C' })); J101.recover2(P(ls.get(journalKey)));
+  assert.equal(ls.get('srerp_sales'), entries[0].after, 'committed return kept');
+  // Someone else changed the key: stop, change nothing.
+  load('after'); ls.set('srerp_sales', J([...salesAfter, { id: 'S-OTHER' }])); ls.set(journalKey, small);
+  assert.throws(() => J101.recover2(P(small)), /ziddiyati/);
+  assert.ok(ls.has(journalKey), 'journal kept for the administrator');
+  // Tampered journal rejected.
+  assert.throws(() => J101.recover2({ ...P(small), entries: [{ key: 'srerp_users', beforeSig: 'a', afterSig: 'b', before: null }] }), /noma’lum/);
+}
+
 assert.throws(() => patchErp119Inner(innerPatched), /found 0 times/, 'a patched ERP is not patched twice');
 const full = patchErp119Html(vendor, { syncVersion: 't' });
 assert.equal(unpack(full), innerPatched, 'served page carries the patched ERP');

@@ -128,6 +128,57 @@ const INNER_PATCHES = [
     find: "      document.documentElement.lang = currentLocale;\n      document.documentElement.setAttribute('data-language', currentLocale);\n      document.title = translate(originalTitle);",
     replace: "      if (document.documentElement.lang !== currentLocale) document.documentElement.lang = currentLocale;\n      if (document.documentElement.getAttribute('data-language') !== currentLocale) document.documentElement.setAttribute('data-language', currentLocale);\n      const title108 = translate(originalTitle);\n      if (document.title !== title108) document.title = title108;"
   },
+  /* Returns (Qaytarish). The old Bootstrap dialog #modalReturn still opens
+     from the POS button and from Sales history, and its show.bs.modal
+     handler opens the new return window (Return101UI.openLegacy) on top:
+     two dialogs at once, the old one dead (its submit goes to the new
+     window's state). The old dialog is never shown now; only the new
+     window opens. Sales history's "Qaytarish" on a sale line resolves the
+     sale to its receipt (return101('resolveSale')) and opens that receipt
+     with the line focused. The classic POS writes sales without that link
+     (only orderId), which resolveSale refuses; Sales history's own model
+     has already matched such a sale to its receipt and line, so that is
+     used. A sale matched to no receipt gets the receipt list. Permission checks stay (window.openReturnModal is wrapped with
+     pos.return; return101() checks pos.return and the view). */
+  {
+    name: 'return-modal-single',
+    find: "document.getElementById('modalReturn').addEventListener('show.bs.modal', openReturnModal);",
+    replace: "document.getElementById('modalReturn').addEventListener('show.bs.modal', e=>{e.preventDefault();window.openReturnModal();});"
+  },
+  {
+    name: 'return-sales-history',
+    find: "const modal=document.getElementById('modalReturn');if(!modal)return;new bootstrap.Modal(modal).show();const el=document.getElementById('retSaleSelect');if(el){if(![...el.options].some(o=>o.value===id))el.add(new Option((sale.name||sale.sku)+' · '+fmt(sale.total),id));el.value=id;el.dispatchEvent(new Event('change',{bubbles:true}))}}",
+    replace: "const UI=root.Return101UI;if(!UI)return notify('Qaytarish oynasi yuklanmagan.',true);let hit;try{hit=E().return101('resolveSale',{saleId:id})}catch(e){const row=model().find(r=>r.receiptId&&r.lines.some(l=>l.sourceId===id)),line=row?.lines.find(l=>l.sourceId===id);if(row&&line)hit={receiptId:row.receiptId,lineId72:line.id};else{notify(e.message+' Chekni ro‘yxatdan tanlang.',true);UI.openLegacy();return}}UI.openReceipt(hit.receiptId);const input=[...document.querySelectorAll('[data-return101-line]')].find(x=>x.dataset.return101Line===hit.lineId72);if(input){input.closest('.ret101-row')?.scrollIntoView({block:'center'});if(!input.disabled){input.focus();input.select?.()}}}"
+  },
+  /* A return is written through a recovery journal (storage101): first the
+     journal, then the changed keys, then the journal is marked done and
+     removed. The journal held the whole old AND new copy of every changed
+     key (sales, receipts, products, moves...), so on a device with a lot
+     of history it needed twice that space at once and the return failed
+     with "exceeded the quota". Now it holds, per key, signatures of the old
+     and new value and only what the return changed: the old array is the
+     new one minus the records the return added, and of a changed record
+     (a product whose stock moved, with its image) only the fields that
+     differ; the full old value only when that cannot be rebuilt exactly. Recovery rebuilds the old
+     value from the current one and checks it against the signature; a key
+     that matches neither old nor new still stops with the same conflict
+     error. Journals in the old format are recovered as before. */
+  {
+    name: 'return-journal-recover',
+    find: "function recover(){const raw=get.call(localStorage,journalKey);if(!raw)return;W.assert();let j;try{j=JSON.parse(raw)}catch(_){}",
+    replace: "function sig101(v){if(v==null)return'null';let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<v.length;i++){const c=v.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return v.length+':'+(h2>>>0).toString(36)+'.'+(h1>>>0).toString(36);}\n"
+      + "const plain101=o=>!!o&&typeof o==='object'&&!Array.isArray(o),has101=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);\n"
+      + "function unpatch101(a,p){const b=a.slice(p.off,p.off+p.len);for(const e of p.set){if(e.length===2){b[e[0]]=e[1];continue;}const src=b[e[0]];if(!plain101(src))throw Error('Tiklash jurnali formati noto‘g‘ri.');const o={};for(const k of e[1])o[k]=has101(e[2],k)?e[2][k]:src[k];b[e[0]]=o;}return b;}\n"
+      + "function pack101(x){const out={key:x.key,beforeSig:sig101(x.before),afterSig:sig101(x.after)};let b,a;try{b=x.before==null?null:JSON.parse(x.before);a=JSON.parse(x.after)}catch(_){}if(Array.isArray(b)&&Array.isArray(a)&&a.length>=b.length){const S=y=>JSON.stringify(y),as=a.map(S),bs=b.map(S);let best=null;for(const off of new Set([0,a.length-b.length])){const set=[];for(let i=0;i<b.length;i++)if(bs[i]!==as[off+i])set.push(i);if(!best||set.length<best.set.length)best={len:b.length,off,set};}best.set=best.set.map(i=>{const o=b[i],n=a[best.off+i];if(!plain101(o)||!plain101(n))return[i,o];const keys=Object.keys(o),changed={};for(const k of keys)if(!has101(n,k)||S(o[k])!==S(n[k]))changed[k]=o[k];return[i,keys,changed];});try{if(S(unpatch101(a,best))===x.before){out.patch=best;return out;}}catch(_){}}out.before=x.before;return out;}\n"
+      + "function recover2(j){const bad=t=>{throw Error(t)},broken='Qaytarish tiklash jurnali buzilgan. Administrator tekshirsin.',format='Tiklash jurnali formati noto‘g‘ri.',conflict='Qaytarish tiklashida ma’lumot ziddiyati. Administrator tekshirsin.';if(j.schema!==101||!['P','C'].includes(j.status)||!Array.isArray(j.entries)||new Set(j.entries.map(x=>x?.key)).size!==j.entries.length)bad(broken);const todo=[];for(const x of j.entries){if(!x||!keys.has(x.key)||typeof x.beforeSig!=='string'||typeof x.afterSig!=='string')bad('Tiklash jurnalida noma’lum yozuv bor.');const p=x.patch;if(p!=null){if(!Number.isSafeInteger(p.len)||!Number.isSafeInteger(p.off)||p.len<0||p.off<0||!Array.isArray(p.set)||!p.set.every(e=>Array.isArray(e)&&Number.isSafeInteger(e[0])&&e[0]>=0&&e[0]<p.len&&(e.length===2||e.length===3&&Array.isArray(e[1])&&e[1].every(k=>typeof k==='string')&&plain101(e[2]))))bad(format);}else if(x.before!==null){let a;try{a=typeof x.before==='string'&&JSON.parse(x.before)}catch(_){}if(!Array.isArray(a))bad(format);}if(j.status!=='P')continue;const now=get.call(localStorage,x.key),s=sig101(now);if(s===x.beforeSig)continue;if(s!==x.afterSig)bad(conflict);let value=x.before;if(p!=null){let a;try{a=JSON.parse(now)}catch(_){}if(!Array.isArray(a)||a.length<p.off+p.len)bad(format);value=JSON.stringify(unpatch101(a,p));}if(sig101(value)!==x.beforeSig)bad(conflict);todo.push([x.key,value]);}W.recover(()=>{for(const[k,v]of todo.reverse()){if(v===null)remove.call(localStorage,k);else set.call(localStorage,k,v);}remove.call(localStorage,journalKey)});}\n"
+      + "root.Return101Journal={pack:pack101,sig:sig101};\n"
+      + "function recover(){const raw=get.call(localStorage,journalKey);if(!raw)return;W.assert();let j;try{j=JSON.parse(raw)}catch(_){}if(j&&j.v===2)return recover2(j);"
+  },
+  {
+    name: 'return-journal-pack',
+    find: "const j={schema:101,id:plan.record?.id||uid(),status:'P',entries};",
+    replace: "const j={schema:101,v:2,id:plan.record?.id||uid(),status:'P',entries:entries.map(root.Return101Journal.pack)};"
+  },
   {
     name: 'employee-status',
     find: "put(UK,users().map(x=>x.id===id?next:x));audit(archive?'ARCHIVE':'STATUS'",

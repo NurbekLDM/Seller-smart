@@ -301,3 +301,15 @@ Yangilash: `cd /opt/smartseller/app && git pull` va
 ```
 docker exec -i supabase-db psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < scripts/cleanup-erp119-language.sql
 ```
+
+## Qaytarish oynasi va qaytarish xotirasi (2026-12-14)
+
+- POS va Sotuvlar tarixidagi "Qaytarish" endi faqat bitta (yangi) oynani
+  ochadi; Sotuvlar tarixidan bosilganda kerakli chek va mahsulot qatori
+  o'zi ochiladi. Ruxsatlar o'zgarmagan (`pos.return`).
+- Qaytarishning tiklash jurnali endi faqat o'zgargan maydonlarni saqlaydi:
+  ko'p tarixli qurilmada "exceeded the quota" xatosi chiqmaydi. Jurnal
+  qurilmada qoladi, serverga yuborilmaydi.
+- Yangilash: `cd /opt/smartseller/app && git pull` va
+  `sh /opt/smartseller/supabase/run.sh restart app`. Bazada hech narsa
+  o'zgartirilmaydi.

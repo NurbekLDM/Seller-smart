@@ -116,5 +116,23 @@ production'da real hisob bilan tekshirilmagan. Test natijasi ko'rsatilmagan bo'l
 - Sabab (Avazbek xabari tasdiqlandi): RU rejimida til moduli `refresh()` har safar `<html lang/data-language>` ni shartsiz qayta yozardi; mavzu moduli (SRTheme116) shu atributlarni kuzatib, tugmasini `innerHTML` bilan qayta chizadi → `refresh` → … cheksiz sikl. Mahalliy qayta yaratildi: RU bosilgach 3000+ atribut yozuvi, 3 s taymer 14 s kechikdi (FAIL).
 - Tuzatish: ERP patch `i18n-lang-guard` (`server/erp119.mjs`) — `lang`, `data-language`, `title` faqat qiymat o'zgarsa yoziladi. Sinov: RU bosildi → 2 ta yozuv, taymer 1002 ms, ekran ruscha, bo'limlar ochiladi — PASS.
 - `erp119/sync.js`: `DEVICE_PREFERENCE` (`/^srerp_interface_language_v\d+$/`, eski `erp-page.js` dagidek) — yuborilmaydi, serverdan olinmaydi (Realtime, catch-up, boot), serverdan yuklashda qurilmadagi qiymat saqlanadi, server restore'ga kirmaydi. Sinov: serverda `ru` bor, yangi qurilma `uz` ochildi; RU tanlandi → serverga 0 yuborish; reload → `ru` saqlandi; xodim qurilmasi `uz`; mahsulot sinxroni ishlaydi — PASS.
-- Bazadagi eski yozuvlar: `scripts/cleanup-erp119-language.sql` (deploy'dan keyin). Production: NOT_RUN.
+- Bazadagi eski yozuvlar: `scripts/cleanup-erp119-language.sql` (deploy'dan keyin). Production: PASS — 9231507 deploy qilindi, 3 ta `ru` yozuvi o'chirildi, `left_over` 0.
 - Testlar: `test-erp119` (patch + regex), `test-kv119` 21, `test-scope119` 20, `test-merge` — PASS.
+
+## 2026-12-14 — Qaytarish: ikki oyna, Sotuvlar tarixi, Recovery quota
+
+- Sabab (Avazbek xabari tasdiqlandi): `#modalReturn` (eski Bootstrap) ochilganda `show.bs.modal` → `openReturnModal()` → `Return101UI.openLegacy()` — ikki oyna birga. POS'dagi "Qaytarish" tugmasi va Sotuvlar tarixidagi eski qatorlarning "↩ Qaytarish" tugmasi (`legacyReturn`) shu yo'ldan ketardi. Yangi cheklar (`returnReceipt78`) to'g'ri edi.
+- Tuzatish (`server/erp119.mjs`):
+  - `return-modal-single` — eski oyna ko'rsatilmaydi (`preventDefault`), faqat `Return101UI`.
+  - `return-sales-history` — `legacyReturn` `resolveSale` orqali chekni ochadi va mahsulot qatoriga fokus beradi. Klassik POS sotuvlarida `receiptId`/`lineId72` yo'q (faqat `orderId`), `resolveSale` ularni rad etadi; shunda Sotuvlar tarixining o'z modeli (chek va qator bog'lanishi) ishlatiladi. Bog'lanmagan sotuv — chek ro'yxati.
+  - `return-journal-recover` / `return-journal-pack` — `return101Commit` jurnali (`srerp_returns_recovery_v101`) har kalitning eski va yangi to'liq nusxasini yozardi (quota). Endi: imzolar (uzunlik + hash) va faqat o'zgargan yozuvlar, ulardan faqat o'zgargan maydonlar (kalit tartibi bilan); aniq tiklanmasa — to'liq eski qiymat. Tiklash: joriy qiymat yangi imzoga mos bo'lsa eski qiymat qayta quriladi va eski imzo bilan tekshiriladi; boshqa holat — avvalgi "ziddiyat" xatosi. Eski formatdagi jurnal avvalgidek tiklanadi.
+- `erp119/sync.js`: `srerp_returns_recovery_v101` qurilmada qoladi (`DEVICE_JOURNALS`) — boshqa qurilmaning ma'lumotini tiklab yubormasligi uchun serverga yuborilmaydi.
+- Sinov (mahalliy, patchlangan ERP + stand-in server):
+  - POS "Qaytarish" → 1 oyna, Bootstrap oynasi va backdrop yo'q — PASS.
+  - Sotuvlar tarixi "↩ Qaytarish" (klassik POS sotuvi) → kerakli chek, qatorga fokus — PASS.
+  - Qaytarish (choynak 1): ombor 9→10, `RETURN` harakati, sotuvda −15 000 qatori, chek "Qisman qaytarilgan", CEO savdo 30 000 / foyda 10 000, Buxgalteriya naqd tushum 30 000, serverga yetdi; jurnal o'chirildi va serverga yuborilmadi — PASS.
+  - Quota: 1,5 MB mahsulot, ~400 ming belgi bo'sh joy. Avvalgi jurnal "exceeded the quota" bilan to'xtadi (hech narsa o'zgarmadi); yangi jurnal bilan qaytarish o'tdi (18→19). Jurnal 518 belgi (avval ~3 mln) — PASS.
+  - Tiklash: yakunlanmagan jurnal + reload → qoldiq eski holatga qaytdi, jurnal o'chdi, xato banneri yo'q, server yangilandi — PASS.
+  - Xodim: `pos.return` yo'q — oyna ochilmaydi, tugma yo'q, `return101` rad etadi; `pos.return` bor — qaytarish o'tdi (8→9), admin ekraniga jonli keldi — PASS.
+- Testlar: `test-erp119` (patch nuqtalari, jurnal pack/tiklash/ziddiyat/buzilgan jurnal), `test-kv119` 21 — PASS.
+- Production: NOT_RUN (deploy kutilmoqda). Real chek bilan qaytarish sinovi: NOT_RUN.
